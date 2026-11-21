@@ -159,7 +159,7 @@
       <!-- Archive Stats Strip -->
       <div class="archive-stats-strip">
         <div class="archive-stat-tile">
-          <span class="archive-stat-val">8</span>
+          <span class="archive-stat-val">9</span>
           <span class="archive-stat-lbl">PUBLISHED MEMOS</span>
         </div>
         <div class="archive-stat-tile">
@@ -217,6 +217,42 @@
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+
+          <!-- Entry 0x0C: MEMO #012 -->
+          <article class="archive-entry-card" style="border-left: 4px solid #ff9900;">
+            <span class="card-reticle tl"></span>
+            <span class="card-reticle br"></span>
+
+            <div class="archive-entry-top">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <span class="hex-counter-badge">0x0C</span>
+                <span class="memo-num-badge">MEMO #012</span>
+                <span class="target-badge-pill">TARGET: <strong>Dokploy prior to 0.31.1</strong></span>
+                <span>2026-11-20</span>
+              </div>
+              <span class="post-cvss-indicator high">CVSS 8.7 HIGH</span>
+            </div>
+
+            <h3 class="archive-entry-title">
+              <a href="posts/dokploy-cve-2026-129985-schedule-appname.html">
+                Stored, Unquoted, Root: CVE-2026-129985 in Dokploy
+              </a>
+            </h3>
+
+            <p class="archive-entry-desc">
+              I found this in October while building an exploit for an older Dokploy CVE. That exploit is MEMO #009. This is the bug I hit while reading the fix, and the advisory now credits me as a reporter.
+            </p>
+
+            <div class="archive-entry-bottom">
+              <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                <span class="tag-chip">OFFENSIVE SECURITY</span>
+                <span class="tag-chip">CVE RESEARCH</span>
+                <span class="tag-chip">COMMAND INJECTION</span>
+                <span class="tag-chip">DOKPLOY</span>
+              </div>
+              <a href="posts/dokploy-cve-2026-129985-schedule-appname.html" class="btn btn-primary btn-sm">VIEW MEMO →</a>
+            </div>
+          </article>
 
           <!-- Entry 0x0B: MEMO #011 -->
           <article class="archive-entry-card" style="border-left: 4px solid #ff9900;">

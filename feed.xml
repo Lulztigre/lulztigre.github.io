@@ -5,8 +5,16 @@
     <link>https://lulztigre.pw/</link>
     <description>Stealth research blog exploring mechanistic interpretability, distributed consensus, and zero-knowledge cryptography.</description>
     <language>en-us</language>
-    <lastBuildDate>Wed, 04 Nov 2026 07:01:59 GMT</lastBuildDate>
+    <lastBuildDate>Sat, 21 Nov 2026 13:46:05 GMT</lastBuildDate>
     <atom:link href="https://lulztigre.pw/feed.xml" rel="self" type="application/rss+xml"/>
+
+    <item>
+      <title>Stored, Unquoted, Root: CVE-2026-129985 in Dokploy</title>
+      <link>https://lulztigre.pw/posts/dokploy-cve-2026-129985-schedule-appname.html</link>
+      <guid>https://lulztigre.pw/posts/dokploy-cve-2026-129985-schedule-appname.html</guid>
+      <pubDate>Fri, 20 Nov 2026 00:00:00 GMT</pubDate>
+      <description>I found this in October while building an exploit for an older Dokploy CVE. That exploit is MEMO #009. This is the bug I hit while reading the fix, and the advisory now credits me as a reporter.</description>
+    </item>
 
     <item>
       <title>CVE-2026-102799 in iCagenda: CSV Formula Injection in Registrations Export</title>

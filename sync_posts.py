@@ -83,8 +83,12 @@ def parse_post(filepath: Path):
     url = f"https://lulztigre.pw/posts/{filename}"
     rel_link = f"posts/{filename}"
     
-    # Memo #
-    memo_match = re.search(r"MEMO\s*#?(\d+)", content, re.IGNORECASE)
+    # Memo #: prefer the page ticker, then the breadcrumb, then the first match
+    memo_match = re.search(r'status-indicator[^>]*>[\s\S]{0,300}?MEMO\s*#?(\d+)', content, re.IGNORECASE)
+    if not memo_match:
+        memo_match = re.search(r'article-breadcrumbs[\s\S]{0,500}?MEMO\s*#?(\d+)', content, re.IGNORECASE)
+    if not memo_match:
+        memo_match = re.search(r"MEMO\s*#?(\d+)", content, re.IGNORECASE)
     memo_num = memo_match.group(1).zfill(3) if memo_match else "000"
     memo_label = f"MEMO #{memo_num}"
     
