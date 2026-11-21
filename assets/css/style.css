@@ -48,6 +48,21 @@
   --reading-max: 780px;
 }
 
+/* Article prose links: theme accent ink instead of the UA default blue */
+.prose a {
+  color: var(--accent-secondary);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.prose a:visited {
+  color: var(--accent-secondary);
+}
+
+.prose a:hover {
+  text-decoration-thickness: 2px;
+}
+
 /* Phantom // Quantum Void & Spectral Hypervisor Tokens (Round 3 Winner) */
 [data-theme="phantom"],
 [data-theme="void"] {
@@ -10811,6 +10826,36 @@ html, body {
 [data-theme="arctic"] ::selection {
   background: #b48cf2 !important;
   color: #08040f !important;
+}
+
+/* ==========================================================================
+   ARTICLE LINK INK: prose link colours tuned for AA on each theme
+   ========================================================================== */
+
+[data-theme="uchiha"] .prose a,
+[data-theme="uchiha"] .prose a:visited {
+  color: #ffb3b3;
+}
+
+[data-theme="ghost"] .prose a,
+[data-theme="ghost"] .prose a:visited,
+[data-theme="flora"] .prose a,
+[data-theme="flora"] .prose a:visited,
+[data-theme="floral"] .prose a,
+[data-theme="floral"] .prose a:visited {
+  color: #2b6b45;
+}
+
+[data-theme="synthwave"] .prose a,
+[data-theme="synthwave"] .prose a:visited {
+  color: #d8a8ff;
+}
+
+[data-theme="yua"] .prose a,
+[data-theme="yua"] .prose a:visited,
+[data-theme="blush"] .prose a,
+[data-theme="blush"] .prose a:visited {
+  color: #9d174d;
 }
 
 
