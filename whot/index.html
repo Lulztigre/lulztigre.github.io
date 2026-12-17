@@ -72,7 +72,7 @@
       </div>
     </div>
 
-    <div class="players">
+    <div class="players" id="playersRow">
       <div class="player-bar me" id="youBar">
         <span class="avatar">👑</span>
         <span class="pname" id="myNameLbl">You</span>
@@ -83,7 +83,7 @@
         <span class="timer" id="oppTimer" hidden>30s</span>
         <span class="stat">🃏 <b id="oppCount">5</b></span>
         <span class="pname" id="oppNameLbl">Opponent</span>
-        <span class="avatar">🎴</span>
+        <span class="avatar">💗</span>
       </div>
     </div>
 
@@ -192,12 +192,28 @@
 
   var TURN_MS = 30000;
 
+  // STUN + free TURN (openrelay) so pairs behind carrier-grade NAT can still
+  // punch through; the connection stays peer-to-peer, TURN only relays when
+  // hole punching fails.
+  var ICE = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:openrelay.metered.ca:80" },
+      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+    ]
+  };
+
   // identity, match score, room rules
   var myName = "Player";
   var myRules = null;
   var names = ["", ""];
   var score = { a: 0, b: 0, d: 0 };
   var scoredState = null;
+  var sides = [0, 1];                 // [left seat, right seat] — randomised each match
+  function freshSides() { sides = Math.random() < 0.5 ? [0, 1] : [1, 0]; }
   try { $("nameIn").value = localStorage.getItem("whot_name") || ""; } catch (e) {}
   function readName() {
     var n = ($("nameIn").value || "").trim().replace(/\s+/g, " ").slice(0, 16);
@@ -227,6 +243,7 @@
   function inject(v) {
     v.names = [names[0], names[1]];
     v.score = { a: score.a, b: score.b, d: score.d };
+    v.sides = sides.slice();
     v.turnEndsAt = turnEndsAt;
     return v;
   }
@@ -320,16 +337,20 @@
     var oppName = (v.names && v.names[opp]) || "Opponent";
     $("myNameLbl").textContent = myName;
     $("oppNameLbl").textContent = oppName;
-    $("oppFanName").textContent = oppName;
+    $("oppFanName").textContent = "\uD83D\uDC97 " + oppName;
     $("brandSub").textContent = "Friendly \u00B7 " + rulesText(v.rules || myRules);
     var sc = v.score || { a: 0, b: 0, d: 0 };
     $("scoreYou").textContent = mySeat === 0 ? sc.a : sc.b;
     $("scoreOpp").textContent = mySeat === 0 ? sc.b : sc.a;
     $("scoreDraws").textContent = sc.d ? " (+" + sc.d + " draws)" : "";
 
-    // player bars
-    $("youBar").classList.toggle("on", !v.over && v.turn === 0);
-    $("oppBar").classList.toggle("on", !v.over && v.turn === 1);
+    // player bars — sides randomised each match; highlight follows the turn
+    var row = $("playersRow");
+    var youLeft = !v.sides || v.sides[0] === mySeat;
+    if (youLeft) { if (row.firstElementChild !== $("youBar")) row.insertBefore($("youBar"), $("oppBar")); }
+    else { if (row.firstElementChild !== $("oppBar")) row.insertBefore($("oppBar"), $("youBar")); }
+    $("youBar").classList.toggle("on", !v.over && v.turn === mySeat);
+    $("oppBar").classList.toggle("on", !v.over && v.turn === opp);
     $("myCount").textContent = v.counts[mySeat];
     $("oppCount").textContent = v.counts[opp];
 
@@ -487,6 +508,7 @@
 
   function startGame() {
     countFinishedGame();               // rematch books the previous result
+    freshSides();                      // new match, new table sides
     state = E.newGame(myRules);
     timerState = null;                 // next tick arms a fresh 30s
     sendState();
@@ -513,22 +535,64 @@
   }
 
   function wireConn() {
-    conn.on("open", function () {
+    var c = conn;
+    var opened = false;
+
+    c.on("open", function () {
+      if (conn !== c) return;
+      opened = true;
       if (role === "host") {
         clearTimeout(joinTimer);
+        // a rejoining opponent resumes a game that was left on a disconnect
+        if (state && state.over && state.over.why === "disconnect") {
+          state = Object.assign({}, state, { over: null });
+        }
         show("table");
         timerState = null;
         sendState();
       } else {
-        conn.send({ t: "hello", name: myName });
+        c.send({ t: "hello", name: myName });
       }
     });
-    conn.on("data", function (msg) {
+    c.on("data", function (msg) {
+      if (conn !== c) return;
       if (role === "host") hostHandle(msg);
       else guestHandle(msg);
     });
-    conn.on("close", onLost);
-    conn.on("error", onLost);
+
+    function drop() {
+      if (conn !== c) return;                 // late event from a replaced connection
+      if (!opened) {
+        // the link never established: not a game result — just report it
+        conn = null;
+        clearTimeout(joinTimer);
+        if (role === "host") {
+          toast("opponent couldn't connect — share the code again");
+        } else if (!view) {
+          show("lobby");
+          $("lobbyHint").className = "hint err";
+          $("lobbyHint").textContent = "couldn't reach that room peer-to-peer — check the code and try again";
+        } else {
+          $("lostOverlay").hidden = false;
+        }
+        return;
+      }
+      if (lostFired) return;
+      lostFired = true;
+      clearTimeout(joinTimer);
+      if (role === "host") {
+        if (state && !state.over) {
+          state = Object.assign({}, state, { over: { winner: 0, why: "disconnect" } });
+          render();
+        }
+        $("lostOverlay").hidden = true;
+      } else {
+        $("lostOverlay").hidden = false;
+      }
+      conn = null;
+    }
+    c.on("close", drop);
+    c.on("error", drop);
   }
 
   function createRoom() {
@@ -543,12 +607,14 @@
   function attemptCreate() {
     roomCode = newCode();
     if (peer) { try { peer.destroy(); } catch (e) {} }
-    peer = new Peer(peerId(roomCode), { debug: 0 });
+    peer = new Peer(peerId(roomCode), { debug: 0, config: ICE });
+    peer.on("disconnected", function () { try { peer.reconnect(); } catch (e) {} });
     peer.on("open", function () {
       createTries = 0;
       names = [myName, "Opponent"];
       score = { a: 0, b: 0, d: 0 };
       scoredState = null;
+      freshSides();
       state = E.newGame(myRules);
       timerState = null;
       $("roomCode").textContent = roomCode;
@@ -562,6 +628,7 @@
     });
     peer.on("error", function (err) {
       var type = err && err.type;
+      if (conn && conn.open) { toast("connection problem — trying to recover"); return; }
       if (type === "unavailable-id" && createTries < 5) {
         createTries++;
         attemptCreate();
@@ -584,25 +651,30 @@
     view = null;
     myName = readName(); rememberName(myName);
     if (peer) { try { peer.destroy(); } catch (e) {} }
-    peer = new Peer({ debug: 0 });
+    peer = new Peer({ debug: 0, config: ICE });
+    peer.on("disconnected", function () { try { peer.reconnect(); } catch (e) {} });
     peer.on("open", function () {
       conn = peer.connect(peerId(code), { reliable: true, serialization: "json" });
       wireConn();
       clearTimeout(joinTimer);
       joinTimer = setTimeout(function () {
-        if (!view) {
-          $("lobbyHint").textContent = "no room found with code " + code;
-          $("lobbyHint").className = "hint err";
-          show("lobby");
-        }
-      }, 18000);
+        if (view) return;
+        var direct = !!conn;
+        if (conn) { try { conn.close(); } catch (e) {} conn = null; }
+        show("lobby");
+        $("lobbyHint").className = "hint err";
+        $("lobbyHint").textContent = direct
+          ? "connected to the room but couldn't reach the host directly — your networks may be blocking peer traffic. Try again, or switch networks"
+          : "no room found with code " + code + " — the host may have refreshed or closed their page";
+      }, 25000);
     });
     peer.on("error", function (err) {
       var type = err && err.type;
+      if (view) return;                        // already in a game — connection events handle it
       clearTimeout(joinTimer);
       show("lobby");
       $("lobbyHint").className = "hint err";
-      if (type === "peer-unavailable") $("lobbyHint").textContent = "no room found with code " + code;
+      if (type === "peer-unavailable") $("lobbyHint").textContent = "no room found with code " + code + " — the host may have refreshed or closed their page";
       else if (type === "network" || type === "server-error") $("lobbyHint").textContent = "couldn't reach the matchmaking server";
       else $("lobbyHint").textContent = "join failed (" + (type || "unknown") + ")";
     });
@@ -620,22 +692,7 @@
   }
 
   /* ================= lost ================= */
-  var lostFired = false;
-  function onLost() {
-    if (lostFired) return;
-    lostFired = true;
-    clearTimeout(joinTimer);
-    if (role === "host") {
-      if (state && !state.over) {
-        state = Object.assign({}, state, { over: { winner: 0, why: "disconnect" } });
-        render();
-      }
-      $("lostOverlay").hidden = true;
-    } else {
-      $("lostOverlay").hidden = false;
-    }
-    conn = null;
-  }
+  var lostFired = false;   // a game-level disconnect was handled (drop() in wireConn)
 
   /* ================= lobby wiring ================= */
   $("btnCreate").addEventListener("click", function () {
