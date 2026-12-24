@@ -12,10 +12,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;900&family=IBM+Plex+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
-  <!-- Site base -->
-  <link rel="stylesheet" href="../assets/css/style.css?v=3.6">
-
-  <link rel="stylesheet" href="style.css?v=1">
+  <!-- Self-contained table styles (no 318KB blog stylesheet overhead) -->
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <div class="game-wrap">
@@ -39,7 +37,7 @@
       <label class="rs-item"><input type="checkbox" id="rulePick3" checked> <b>Pick three</b> <i>5 dumps 3 cards on the next player</i></label>
       <label class="rs-item"><input type="checkbox" id="ruleStack"> <b>Stacking</b> <i>counter a pick with the same card: 2&rarr;4&rarr;6&hellip;</i></label>
     </div>
-    <p class="hint" id="lobbyHint"></p>
+    <p class="hint" id="lobbyHint" role="status" aria-live="polite"></p>
   </section>
 
   <!-- waiting for opponent -->
@@ -47,10 +45,13 @@
     <div class="stat" style="margin-bottom:.4rem;letter-spacing:.14em;text-transform:uppercase">room is open</div>
     <div class="code-box">
       <span id="roomCode">-----</span>
-      <button class="mini-btn" id="btnCopy" type="button">copy</button>
+      <div class="code-actions">
+        <button class="mini-btn" id="btnCopy" type="button">copy code</button>
+        <button class="mini-btn" id="btnCopyLink" type="button">copy link</button>
+      </div>
     </div>
     <p class="pulse">waiting for opponent&hellip;</p>
-    <p class="hint">share the code — they join from this same page</p>
+    <p class="hint">share the code or invite link — they join from this same page</p>
     <p class="hint" id="waitingRules"></p>
     <button class="mini-btn" id="btnCancel" type="button">cancel</button>
   </section>
@@ -61,7 +62,7 @@
       <div class="brand">
         <span class="brand-ico">🃏</span>
         <div>
-          <div class="brand-title">Whot! <span class="fire">🔥</span></div>
+          <div class="brand-title">Whot! <span class="fire">🔥</span> <span class="conn-dot" id="connDot" title="Connected" aria-label="Connected"></span></div>
           <div class="brand-sub" id="brandSub">Friendly &middot; Two-player table</div>
         </div>
       </div>
@@ -69,6 +70,14 @@
       <div class="top-actions">
         <button class="pill" id="btnResign" type="button">Hold to resign</button>
         <button class="circle-btn" id="btnClose" type="button" aria-label="Leave table">&times;</button>
+      </div>
+    </div>
+
+    <div class="conn-banner" id="connBanner" hidden role="alert">
+      <span id="connBannerText">Reconnecting&hellip;</span>
+      <div class="conn-banner-actions">
+        <button class="mini-btn" id="btnRetryNow" type="button" hidden>retry now</button>
+        <button class="mini-btn" id="btnClaimWin" type="button" hidden>claim win</button>
       </div>
     </div>
 
@@ -87,7 +96,7 @@
       </div>
     </div>
 
-    <div class="turn-strip" id="turnLabel">&mdash;</div>
+    <div class="turn-strip" id="turnLabel" role="status" aria-live="polite">&mdash;</div>
 
     <div class="felt">
       <div class="opp-hand">
@@ -101,7 +110,7 @@
             <div class="stack" id="marketStack">
               <div class="card back under2"></div>
               <div class="card back under1"></div>
-              <div class="card back"></div>
+              <div class="card back top-back"></div>
             </div>
             <span class="stack-label">Market &middot; <span id="marketCount">43</span></span>
           </button>
@@ -122,11 +131,12 @@
         <details class="rules-details" id="rulesBox">
           <summary class="pill">Rules</summary>
           <div class="rules-pop">
+            <p class="rules-active" id="rulesActiveLine"></p>
             <ul>
               <li><b>54 cards</b>: circle &amp; triangle 1&ndash;14 (no 6/9), cross &amp; square 1&ndash;14 (no 4/6/8/12), star 1&ndash;8, five Whot cards. 5 dealt each.</li>
               <li>Match the pile-top card's <b>shape or number</b>, or play a Whot.</li>
               <li><b>Whot</b>: you call a shape — opponent answers in that shape or draws.</li>
-              <li><b>1</b> hold on, <b>8</b> suspension: you play again. <b>2</b>/<b>5</b>: next player auto-draws 2/3, you keep the turn. <b>14</b> general market: everyone else draws 1, you keep the turn.</li>
+              <li><b>1</b> hold on, <b>8</b> suspension: you play again. <b>2</b>/<b>5</b>: pick two/three (stackable if enabled). <b>14</b> general market: opponent draws 1, you play again.</li>
               <li>No card? <b>Go to market</b> — that passes your turn. 30s on the clock, or you auto-draw.</li>
               <li>Empty your hand = <b>check up</b>, you win.</li>
               <li>Market runs dry = lowest <b>points</b> wins (stars count double). Ties draw. After 300 moves, points decide.</li>
@@ -138,6 +148,7 @@
 
     <div class="hand-shelf">
       <span class="shelf-meta" id="myPoints">0 pts</span>
+      <button class="sort-btn" id="btnSort" type="button" aria-pressed="false" title="Sort your hand by shape and number">Sort</button>
       <div id="hand"></div>
     </div>
   </section>
@@ -145,7 +156,7 @@
 
 <!-- overlays -->
 <div class="overlay" id="callOverlay" hidden>
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Call a shape">
     <h2>Whot!</h2>
     <p class="reason">call your shape</p>
     <div class="shape-pick" id="shapePick"></div>
@@ -154,7 +165,7 @@
 </div>
 
 <div class="overlay" id="overOverlay" hidden>
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Game over">
     <h2 id="overTitle">Game over</h2>
     <p class="reason" id="overReason"></p>
     <div class="scoreline" id="overScore"></div>
@@ -166,666 +177,20 @@
 </div>
 
 <div class="overlay" id="lostOverlay" hidden>
-  <div class="modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Connection lost">
     <h2 class="lose">Connection lost</h2>
     <p class="reason" id="lostReason">the other player disconnected</p>
-    <button class="act-btn" id="btnLostBack" type="button">Back to lobby</button>
+    <div style="display:flex;gap:.7rem;justify-content:center">
+      <button class="act-btn primary" id="btnLostRetry" type="button">Try again</button>
+      <button class="act-btn" id="btnLostBack" type="button">Back to lobby</button>
+    </div>
   </div>
 </div>
 
-<div id="toast" hidden></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
 
-<script src="engine.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
-<script>
-(function () {
-  "use strict";
-  var E = window.WhotEngine;
-  var $ = function (id) { return document.getElementById(id); };
-
-  if (!E) { $("lobbyHint").textContent = "engine failed to load"; return; }
-  if (typeof Peer === "undefined") {
-    $("lobbyHint").textContent = "networking library failed to load — check your connection";
-    $("btnCreate").disabled = $("btnJoin").disabled = true;
-    return;
-  }
-
-  var TURN_MS = 30000;
-
-  // STUN + free TURN (openrelay) so pairs behind carrier-grade NAT can still
-  // punch through; the connection stays peer-to-peer, TURN only relays when
-  // hole punching fails.
-  var ICE = {
-    iceServers: [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:openrelay.metered.ca:80" },
-      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
-    ]
-  };
-
-  // identity, match score, room rules
-  var myName = "Player";
-  var myRules = null;
-  var names = ["", ""];
-  var score = { a: 0, b: 0, d: 0 };
-  var scoredState = null;
-  var sides = [0, 1];                 // [left seat, right seat] — randomised each match
-  function freshSides() { sides = Math.random() < 0.5 ? [0, 1] : [1, 0]; }
-  try { $("nameIn").value = localStorage.getItem("whot_name") || ""; } catch (e) {}
-  function readName() {
-    var n = ($("nameIn").value || "").trim().replace(/\s+/g, " ").slice(0, 16);
-    return n || "Player";
-  }
-  function rememberName(n) { try { localStorage.setItem("whot_name", n); } catch (e) {} }
-  function readRules() {
-    return { pick2: $("rulePick2").checked, pick3: $("rulePick3").checked, stacking: $("ruleStack").checked };
-  }
-  function rulesText(rules) {
-    if (!rules) return "";
-    var p = [];
-    if (rules.pick2) p.push("pick 2");
-    if (rules.pick3) p.push("pick 3");
-    if (rules.stacking) p.push("stacking");
-    return p.length ? p.join(" \u00B7 ") : "no picks";
-  }
-  // The series score is settled by REMATCH: pressing it books the finished
-  // game into the room's score (room code lifetime — a new room starts 0:0).
-  function countFinishedGame() {
-    if (role !== "host" || !state || !state.over || state === scoredState) return;
-    scoredState = state;
-    if (state.over.winner === null) score.d++;
-    else if (state.over.winner === 0) score.a++;
-    else score.b++;
-  }
-  function inject(v) {
-    v.names = [names[0], names[1]];
-    v.score = { a: score.a, b: score.b, d: score.d };
-    v.sides = sides.slice();
-    v.turnEndsAt = turnEndsAt;
-    return v;
-  }
-
-  /* ================= card art ================= */
-  var SHAPE_SVG = {
-    circle: '<svg class="shape" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none"/></svg>',
-    triangle: '<svg class="shape" viewBox="0 0 24 24"><polygon points="12,4 20.5,19 3.5,19" fill="none"/></svg>',
-    cross: '<svg class="shape" viewBox="0 0 24 24"><path d="M5 5 L19 19 M19 5 L5 19" fill="none"/></svg>',
-    square: '<svg class="shape" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5" fill="none"/></svg>',
-    star: '<svg class="shape" viewBox="0 0 24 24"><polygon points="12,3 14.7,9.3 21.5,9.7 16.2,14 18,20.7 12,16.9 6,20.7 7.8,14 2.5,9.7 9.3,9.3" fill="none"/></svg>'
-  };
-  var PW_BADGE = { 1: "HOLD", 2: "+2", 5: "+3", 8: "SUS", 14: "MKT" };
-  var PW_TITLE = { 1: "Hold on — play again", 2: "Pick two for the next player", 5: "Pick three for the next player", 8: "Suspension — skip the next player", 14: "General market — everyone else draws 1" };
-  var CARD_NAME = { circle: "circle", triangle: "triangle", cross: "cross", square: "square", star: "star", whot: "Whot" };
-
-  function cardHTML(idx, cls) {
-    var c = E.DECK[idx];
-    if (c.s === "whot") {
-      return '<div class="card whot ' + (cls || "") + '" data-idx="' + idx + '">' +
-        '<span class="num">20</span><span class="whot-mark">WHOT!</span><span class="num bot">20</span></div>';
-    }
-    var pw = PW_BADGE[c.n] ? '<span class="pw" title="' + PW_TITLE[c.n] + '">' + PW_BADGE[c.n] + "</span>" : "";
-    return '<div class="card ' + (cls || "") + '" data-idx="' + idx + '" title="' + c.s + " " + c.n + '">' +
-      '<span class="num">' + c.n + "</span>" + SHAPE_SVG[c.s] + pw +
-      '<span class="num bot">' + c.n + "</span></div>";
-  }
-  function backsHTML(n) {
-    var out = "", i, m = Math.min(n, 12);
-    for (i = 0; i < m; i++) out += '<div class="card back"></div>';
-    return out;
-  }
-  function fallbackNote(l) {
-    if (l.kind === "play" && l.card !== null && l.card !== undefined) {
-      var c = E.DECK[l.card];
-      return "played " + (c.s === "whot" ? "a Whot" : c.s + " " + c.n);
-    }
-    if (l.kind === "out") return "left the table";
-    if (l.kind === "pick" || l.kind === "draw") return "went to market";
-    return "\u2026";
-  }
-
-  /* ================= state ================= */
-  var role = null;          // "host" | "guest"
-  var peer = null, conn = null;
-  var state = null;         // host: full engine state
-  var view = null;          // guest: last view received
-  var mySeat = 0;
-  var roomCode = null;
-  var createTries = 0;
-  var joinTimer = null;
-  var pendingWhot = null;
-
-  // turn clock: host owns it, state identity marks a fresh turn
-  var turnEndsAt = 0;
-  var timerState = null;
-
-  function currentView() {
-    if (role === "host") {
-      if (!state) return null;
-      return inject(E.view(state, 0));
-    }
-    return view;
-  }
-
-  /* ================= rendering ================= */
-  var toastTimer = null;
-  function toast(msg) {
-    var t = $("toast");
-    t.textContent = msg;
-    t.hidden = false;
-    t.style.opacity = "1";
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.style.opacity = "0"; setTimeout(function () { t.hidden = true; }, 260); }, 2600);
-  }
-
-  function show(section) {
-    $("lobby").hidden = section !== "lobby";
-    $("waiting").hidden = section !== "waiting";
-    $("table").hidden = section !== "table";
-    $("gameHead").hidden = section === "table";
-  }
-
-  function render() {
-    var v = currentView();
-    if (!v || $("table").hidden) return;
-    var opp = 1 - mySeat;
-    var myTurn = !v.over && v.turn === mySeat;
-
-    // identity + score + rules line
-    var oppName = (v.names && v.names[opp]) || "Opponent";
-    $("myNameLbl").textContent = myName;
-    $("oppNameLbl").textContent = oppName;
-    $("oppFanName").textContent = "\uD83D\uDC97 " + oppName;
-    $("brandSub").textContent = "Friendly \u00B7 " + rulesText(v.rules || myRules);
-    var sc = v.score || { a: 0, b: 0, d: 0 };
-    $("scoreYou").textContent = mySeat === 0 ? sc.a : sc.b;
-    $("scoreOpp").textContent = mySeat === 0 ? sc.b : sc.a;
-    $("scoreDraws").textContent = sc.d ? " (+" + sc.d + " draws)" : "";
-
-    // player bars — sides randomised each match; highlight follows the turn
-    var row = $("playersRow");
-    var youLeft = !v.sides || v.sides[0] === mySeat;
-    if (youLeft) { if (row.firstElementChild !== $("youBar")) row.insertBefore($("youBar"), $("oppBar")); }
-    else { if (row.firstElementChild !== $("oppBar")) row.insertBefore($("oppBar"), $("youBar")); }
-    $("youBar").classList.toggle("on", !v.over && v.turn === mySeat);
-    $("oppBar").classList.toggle("on", !v.over && v.turn === opp);
-    $("myCount").textContent = v.counts[mySeat];
-    $("oppCount").textContent = v.counts[opp];
-
-    // felt: opponent fan
-    $("oppFan").innerHTML = backsHTML(v.counts[opp]);
-    $("oppFanCount").textContent = v.counts[opp];
-
-    // felt: market + pile
-    $("marketCount").textContent = v.marketN;
-    $("marketBtn").disabled = !myTurn || !!v.over;
-    var pile = v.pile, top = pile[pile.length - 1];
-    var ps = '<span class="need-badge' + (v.need ? " show" : "") + '" id="needBadge">' +
-      (v.need ? "need " + v.need : "need") + "</span>";
-    var n = pile.length;
-    if (n >= 3) ps += cardHTML(pile[n - 3], "under2");
-    if (n >= 2) ps += cardHTML(pile[n - 2], "under1");
-    ps += cardHTML(top, "");
-    $("pileStack").innerHTML = ps;
-
-    // turn strip + notes
-    var tl;
-    if (v.over) tl = "\u00A0";
-    else if (v.pending && myTurn) tl = "Stack it! Counter with a " + v.pending.type + " or pick " + v.pending.amount;
-    else if (v.pending) tl = oppName + " must stack or pick " + v.pending.amount;
-    else tl = myTurn ? "Your turn" : "Opponent's turn";
-    $("turnLabel").textContent = tl;
-    $("turnLabel").className = "turn-strip" + (myTurn ? " mine" : "");
-    if (v.last) {
-      $("lastNote").textContent = (v.last.seat === mySeat ? "you: " : "opponent: ") + (v.last.note || fallbackNote(v.last));
-      $("lastNote").style.display = "";
-    } else {
-      $("lastNote").style.display = "none";
-    }
-    $("moveCounter").textContent = "move " + v.moves;
-
-    // bottom hint
-    if (v.over) $("hintText").textContent = "";
-    else if (v.pending && myTurn) $("hintText").textContent =
-      "take " + v.pending.amount + " or stack with a " + v.pending.type;
-    else if (myTurn) $("hintText").textContent = (v.playable || []).length
-      ? "Tap a lifted card to play it"
-      : "No match — go to market";
-    else $("hintText").textContent = "Waiting for opponent\u2026";
-
-    // hand
-    var playable = {};
-    (v.playable || []).forEach(function (i) { playable[i] = 1; });
-    $("hand").innerHTML = (v.hand || []).map(function (idx) {
-      if (myTurn) return cardHTML(idx, playable[idx] ? ("playable" + (v.pending ? " stackable" : "")) : "dim");
-      return cardHTML(idx, "");
-    }).join("");
-    $("myPoints").textContent = v.points[mySeat] + " pts";
-
-    // actions
-    $("btnDraw").disabled = !myTurn;
-    $("btnDraw").textContent = (myTurn && v.pending) ? "Pick " + v.pending.amount : "Go to market";
-    $("btnResign").hidden = !!v.over;
-    $("btnClose").hidden = false;
-
-    renderOver(v);
-    updateTimers(v);
-  }
-
-  var REASON = {
-    check: "check up — your hand went empty",
-    market: "market ran dry — lowest points takes it",
-    "whot-long": "300 moves — points decide",
-    resign: "opponent got up from the table",
-    disconnect: "opponent disconnected"
-  };
-
-  function renderOver(v) {
-    var o = v.over;
-    if (!o) { $("overOverlay").hidden = true; return; }
-    var t = $("overTitle");
-    if (o.winner === null) { t.textContent = "Draw"; t.className = ""; }
-    else if (o.winner === mySeat) { t.textContent = "You win!"; t.className = "win"; }
-    else { t.textContent = "You lose"; t.className = "lose"; }
-    $("overReason").textContent = REASON[o.why] || o.why;
-    $("overScore").innerHTML =
-      "<span>you <b>" + v.points[mySeat] + "</b> pts</span>" +
-      "<span>opponent <b>" + v.points[1 - mySeat] + "</b> pts</span>";
-    $("overOverlay").hidden = false;
-  }
-
-  /* ================= turn clock ================= */
-  function updateTimers(v) {
-    var yt = $("youTimer"), ot = $("oppTimer");
-    if (!v || v.over || !v.turnEndsAt || $("table").hidden) {
-      yt.hidden = true; ot.hidden = true;
-      return;
-    }
-    var left = Math.max(0, Math.ceil((v.turnEndsAt - Date.now()) / 1000));
-    var active = v.turn === mySeat ? yt : ot;
-    var idle = v.turn === mySeat ? ot : yt;
-    idle.hidden = true;
-    active.hidden = false;
-    active.textContent = left + "s";
-    active.classList.toggle("low", left <= 5);
-  }
-
-  setInterval(function () {
-    if (role === "host" && state && conn && conn.open && !$("table").hidden) {
-      if (state !== timerState) { timerState = state; turnEndsAt = Date.now() + TURN_MS; }
-      if (!state.over && Date.now() >= turnEndsAt) {
-        var seat = state.turn;
-        var r = E.apply(state, seat, { draw: true });
-        if (r.ok) {
-          state = r.st;
-          if (state.last) state.last.note = "Ran out of time \u2014 went to market";
-          turnEndsAt = Date.now() + TURN_MS;
-          sendState();
-        } else {
-          turnEndsAt = Date.now() + TURN_MS;
-        }
-      }
-    }
-    updateTimers(currentView());
-  }, 250);
-
-  /* ================= moves ================= */
-  function doMove(mv) {
-    if (role === "host") {
-      if (!state || state.over || state.turn !== 0) return;
-      var r = E.apply(state, 0, mv);
-      if (!r.ok) { toast(r.why); sendState(); return; }
-      state = r.st;
-      sendState();
-    } else {
-      if (!view || view.over || view.turn !== mySeat || !conn) return;
-      conn.send({ t: "m", v: view.moves, mv: mv });
-    }
-  }
-
-  function sendState() {
-    if (role === "host" && conn && conn.open && state) {
-      conn.send({ t: "s", v: inject(E.view(state, 1)) });
-    }
-    render();
-  }
-
-  function askCall(idx) {
-    pendingWhot = idx;
-    $("callOverlay").hidden = false;
-  }
-
-  /* ================= host ================= */
-  var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-  function newCode() {
-    var s = "", i;
-    for (i = 0; i < 5; i++) s += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-    return s;
-  }
-  function peerId(code) { return "lzwhot" + code.toLowerCase(); }
-
-  function startGame() {
-    countFinishedGame();               // rematch books the previous result
-    freshSides();                      // new match, new table sides
-    state = E.newGame(myRules);
-    timerState = null;                 // next tick arms a fresh 30s
-    sendState();
-  }
-
-  function hostHandle(msg) {
-    if (!msg || !state) return;
-    if (msg.t === "hello") {
-      names[1] = String(msg.name || "").trim().slice(0, 16) || "Opponent";
-      sendState();
-      return;
-    }
-    if (msg.t === "m") {
-      if (state.moves !== msg.v) { sendState(); return; }
-      var r = E.apply(state, 1, msg.mv);
-      if (r.ok) state = r.st;
-      sendState();
-    } else if (msg.t === "resign") {
-      state = E.resign(state, 1).st;
-      sendState();
-    } else if (msg.t === "rematch") {
-      if (state.over) startGame(); else sendState();
-    }
-  }
-
-  function wireConn() {
-    var c = conn;
-    var opened = false;
-
-    c.on("open", function () {
-      if (conn !== c) return;
-      opened = true;
-      if (role === "host") {
-        clearTimeout(joinTimer);
-        // a rejoining opponent resumes a game that was left on a disconnect
-        if (state && state.over && state.over.why === "disconnect") {
-          state = Object.assign({}, state, { over: null });
-        }
-        show("table");
-        timerState = null;
-        sendState();
-      } else {
-        c.send({ t: "hello", name: myName });
-      }
-    });
-    c.on("data", function (msg) {
-      if (conn !== c) return;
-      if (role === "host") hostHandle(msg);
-      else guestHandle(msg);
-    });
-
-    function drop() {
-      if (conn !== c) return;                 // late event from a replaced connection
-      if (!opened) {
-        // the link never established: not a game result — just report it
-        conn = null;
-        clearTimeout(joinTimer);
-        if (role === "host") {
-          toast("opponent couldn't connect — share the code again");
-        } else if (!view) {
-          show("lobby");
-          $("lobbyHint").className = "hint err";
-          $("lobbyHint").textContent = "couldn't reach that room peer-to-peer — check the code and try again";
-        } else {
-          $("lostOverlay").hidden = false;
-        }
-        return;
-      }
-      if (lostFired) return;
-      lostFired = true;
-      clearTimeout(joinTimer);
-      if (role === "host") {
-        if (state && !state.over) {
-          state = Object.assign({}, state, { over: { winner: 0, why: "disconnect" } });
-          render();
-        }
-        $("lostOverlay").hidden = true;
-      } else {
-        $("lostOverlay").hidden = false;
-      }
-      conn = null;
-    }
-    c.on("close", drop);
-    c.on("error", drop);
-  }
-
-  function createRoom() {
-    role = "host";
-    mySeat = 0;
-    createTries = 0;
-    myName = readName(); rememberName(myName);
-    myRules = readRules();
-    attemptCreate();
-  }
-
-  function attemptCreate() {
-    roomCode = newCode();
-    if (peer) { try { peer.destroy(); } catch (e) {} }
-    peer = new Peer(peerId(roomCode), { debug: 0, config: ICE });
-    peer.on("disconnected", function () { try { peer.reconnect(); } catch (e) {} });
-    peer.on("open", function () {
-      createTries = 0;
-      names = [myName, "Opponent"];
-      score = { a: 0, b: 0, d: 0 };
-      scoredState = null;
-      freshSides();
-      state = E.newGame(myRules);
-      timerState = null;
-      $("roomCode").textContent = roomCode;
-      $("waitingRules").textContent = "rules \u00B7 " + rulesText(myRules);
-      show("waiting");
-    });
-    peer.on("connection", function (c) {
-      if (conn) { try { conn.close(); } catch (e) {} }
-      conn = c;
-      wireConn();
-    });
-    peer.on("error", function (err) {
-      var type = err && err.type;
-      if (conn && conn.open) { toast("connection problem — trying to recover"); return; }
-      if (type === "unavailable-id" && createTries < 5) {
-        createTries++;
-        attemptCreate();
-        return;
-      }
-      show("lobby");
-      $("lobbyHint").className = "hint err";
-      if (type === "network" || type === "server-error" || type === "socket-error" || type === "socket-closed") {
-        $("lobbyHint").textContent = "couldn't reach the matchmaking server — check your connection";
-      } else {
-        $("lobbyHint").textContent = "could not open a room (" + (type || "unknown") + ")";
-      }
-    });
-  }
-
-  /* ================= guest ================= */
-  function joinRoom(code) {
-    role = "guest";
-    mySeat = 1;
-    view = null;
-    myName = readName(); rememberName(myName);
-    if (peer) { try { peer.destroy(); } catch (e) {} }
-    peer = new Peer({ debug: 0, config: ICE });
-    peer.on("disconnected", function () { try { peer.reconnect(); } catch (e) {} });
-    peer.on("open", function () {
-      conn = peer.connect(peerId(code), { reliable: true, serialization: "json" });
-      wireConn();
-      clearTimeout(joinTimer);
-      joinTimer = setTimeout(function () {
-        if (view) return;
-        var direct = !!conn;
-        if (conn) { try { conn.close(); } catch (e) {} conn = null; }
-        show("lobby");
-        $("lobbyHint").className = "hint err";
-        $("lobbyHint").textContent = direct
-          ? "connected to the room but couldn't reach the host directly — your networks may be blocking peer traffic. Try again, or switch networks"
-          : "no room found with code " + code + " — the host may have refreshed or closed their page";
-      }, 25000);
-    });
-    peer.on("error", function (err) {
-      var type = err && err.type;
-      if (view) return;                        // already in a game — connection events handle it
-      clearTimeout(joinTimer);
-      show("lobby");
-      $("lobbyHint").className = "hint err";
-      if (type === "peer-unavailable") $("lobbyHint").textContent = "no room found with code " + code + " — the host may have refreshed or closed their page";
-      else if (type === "network" || type === "server-error") $("lobbyHint").textContent = "couldn't reach the matchmaking server";
-      else $("lobbyHint").textContent = "join failed (" + (type || "unknown") + ")";
-    });
-  }
-
-  function guestHandle(msg) {
-    if (!msg) return;
-    if (msg.t === "s") {
-      view = msg.v;
-      clearTimeout(joinTimer);
-      $("lobbyHint").textContent = "";
-      show("table");
-      render();
-    }
-  }
-
-  /* ================= lost ================= */
-  var lostFired = false;   // a game-level disconnect was handled (drop() in wireConn)
-
-  /* ================= lobby wiring ================= */
-  $("btnCreate").addEventListener("click", function () {
-    $("lobbyHint").textContent = "";
-    $("lobbyHint").className = "hint";
-    createRoom();
-  });
-
-  $("btnJoin").addEventListener("click", function () {
-    var code = $("codeIn").value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
-    if (code.length < 5) {
-      $("lobbyHint").textContent = "enter the 5-character room code";
-      $("lobbyHint").className = "hint err";
-      return;
-    }
-    $("lobbyHint").textContent = "";
-    $("lobbyHint").className = "hint";
-    $("btnJoin").disabled = true;
-    setTimeout(function () { $("btnJoin").disabled = false; }, 3000);
-    joinRoom(code);
-  });
-
-  $("codeIn").addEventListener("input", function () {
-    this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
-  });
-  $("codeIn").addEventListener("keydown", function (e) {
-    if (e.key === "Enter") $("btnJoin").click();
-  });
-
-  $("btnCopy").addEventListener("click", function () {
-    var code = roomCode || "";
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(code).then(function () { toast("code copied"); },
-        function () { toast("copy failed — code is " + code); });
-    } else {
-      toast("code is " + code);
-    }
-  });
-  $("btnCancel").addEventListener("click", function () { location.reload(); });
-
-  /* ================= table wiring ================= */
-  $("hand").addEventListener("click", function (e) {
-    var el = e.target.closest(".card");
-    if (!el) return;
-    var v = currentView();
-    if (!v || v.over || v.turn !== mySeat) return;
-    var idx = Number(el.getAttribute("data-idx"));
-    var c = E.DECK[idx];
-    if (!v.playable || v.playable.indexOf(idx) < 0) {
-      var top = E.DECK[v.pile[v.pile.length - 1]];
-      toast(v.pending
-        ? "pick " + v.pending.amount + " first — counter with a " + v.pending.type + " or go to market"
-        : v.need
-        ? E.SHAPE_NAME[v.need] + " was called — play a " + E.SHAPE_NAME[v.need].toLowerCase() + " or a Whot"
-        : "match the " + top.s + " or the " + top.n);
-      return;
-    }
-    if (c.s === "whot") askCall(idx);
-    else doMove({ play: idx });
-  });
-
-  $("shapePick").innerHTML = E.SHAPES.map(function (s) {
-    return '<button type="button" data-shape="' + s + '">' + SHAPE_SVG[s] + "<span>" + s + "</span></button>";
-  }).join("");
-  $("shapePick").addEventListener("click", function (e) {
-    var b = e.target.closest("button[data-shape]");
-    if (!b || pendingWhot === null) return;
-    var mv = { play: pendingWhot, call: b.getAttribute("data-shape") };
-    pendingWhot = null;
-    $("callOverlay").hidden = true;
-    doMove(mv);
-  });
-  $("btnCallCancel").addEventListener("click", function () {
-    pendingWhot = null;
-    $("callOverlay").hidden = true;
-  });
-
-  $("marketBtn").addEventListener("click", function () { doMove({ draw: true }); });
-  $("btnDraw").addEventListener("click", function () { doMove({ draw: true }); });
-
-  // hold-to-resign
-  function doResign() {
-    if (role === "host") {
-      if (state && !state.over) { state = E.resign(state, 0).st; sendState(); }
-    } else if (conn) {
-      conn.send({ t: "resign" });
-    }
-  }
-  var holdTimer = null;
-  function holdStart() {
-    if (holdTimer || $("btnResign").hidden) return;
-    $("btnResign").classList.add("holding");
-    holdTimer = setTimeout(function () {
-      holdTimer = null;
-      $("btnResign").classList.remove("holding");
-      doResign();
-    }, 800);
-  }
-  function holdCancel() {
-    if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-    $("btnResign").classList.remove("holding");
-  }
-  $("btnResign").addEventListener("pointerdown", function (e) { e.preventDefault(); holdStart(); });
-  ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
-    $("btnResign").addEventListener(ev, holdCancel);
-  });
-  $("btnResign").addEventListener("keydown", function (e) {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); holdStart(); }
-  });
-  $("btnResign").addEventListener("keyup", holdCancel);
-  $("btnResign").addEventListener("contextmenu", function (e) { e.preventDefault(); });
-
-  // close / leave
-  $("btnClose").addEventListener("click", function () {
-    var v = currentView();
-    if (v && !v.over && !confirm("Leave the table? If the game is on, your opponent wins.")) return;
-    location.reload();
-  });
-
-  $("btnRematch").addEventListener("click", function () {
-    if (role === "host") startGame();
-    else if (conn) conn.send({ t: "rematch" });
-  });
-  $("btnLeave").addEventListener("click", function () { location.reload(); });
-  $("btnLostBack").addEventListener("click", function () { location.reload(); });
-
-  window.addEventListener("beforeunload", function () {
-    if (conn) { try { conn.close(); } catch (e) {} }
-    if (peer) { try { peer.destroy(); } catch (e) {} }
-  });
-
-  show("lobby");
-})();
-</script>
+<script src="engine.js?v=2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js" defer></script>
+<script src="app.js?v=2" defer></script>
 </body>
 </html>

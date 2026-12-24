@@ -124,7 +124,7 @@
       moves: st.moves,
       last: st.last ? Object.assign({}, st.last) : null,
       over: st.over ? Object.assign({}, st.over) : null,
-      rules: st.rules,
+      rules: normalizeRules(st.rules),
       pending: st.pending ? { type: st.pending.type, amount: st.pending.amount } : null
     };
   }
@@ -192,8 +192,12 @@
       return { ok: true, st: st };
     }
 
-    var idx = Math.round(Number(mv && mv.play));
-    if (!(idx >= 0 && idx < DECK.length)) return { ok: false, why: "Play a card or go to market" };
+    var rawPlay = mv && mv.play;
+    if (typeof rawPlay !== "number" || !isFinite(rawPlay) || Math.floor(rawPlay) !== rawPlay) {
+      return { ok: false, why: "Play a card or go to market" };
+    }
+    var idx = rawPlay;
+    if (idx < 0 || idx >= DECK.length) return { ok: false, why: "Play a card or go to market" };
     var at = st.hands[seat].indexOf(idx);
     if (at < 0) return { ok: false, why: "That card isn't in your hand" };
     if (!legalCard(st, idx)) {
@@ -276,10 +280,13 @@
 
   // Give up: your hand returns to the market, the other player wins (mirrors whotDrop).
   function resign(prev, seat) {
+    if (prev.over) return { ok: false, why: "Game is over" };
+    if (prev.out[seat]) return { ok: false, why: "You're already out of this game" };
     var st = clone(prev);
     st.hands[seat].forEach(function (c) { st.market.push(c); });
     st.hands[seat] = [];
     st.out[seat] = true;
+    st.pending = null;
     st.last = { seat: seat, kind: "out", note: "Got up from the table" };
     var living = alive(st);
     if (living.length === 1) {
@@ -291,13 +298,14 @@
   }
 
   // Per-seat projection for the UI (mirrors whotView, plus points/playable).
+  // Opponent points remain hidden until the game is over.
   function view(st, seat) {
     return {
       seat: seat,
       n: st.n,
       hand: st.hands[seat] ? st.hands[seat].slice() : null,
       counts: st.hands.map(function (h) { return h.length; }),
-      points: st.hands.map(function (h) { return score(h); }),
+      points: st.hands.map(function (h, i) { return (st.over || i === seat) ? score(h) : null; }),
       marketN: st.market.length,
       pile: st.pile.slice(-4),
       pileN: st.pile.length,
@@ -308,7 +316,7 @@
       last: st.last ? Object.assign({}, st.last) : null,
       over: st.over ? Object.assign({}, st.over) : null,
       pending: st.pending ? { type: st.pending.type, amount: st.pending.amount } : null,
-      rules: st.rules,
+      rules: normalizeRules(st.rules),
       playable: playable(st, seat)
     };
   }

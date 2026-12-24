@@ -28,11 +28,17 @@
   --w-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, monospace;
 }
 
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+button, input { font-family: inherit; }
+button, .card.playable { touch-action: manipulation; }
+
 body {
-  background: var(--w-bg) !important;
-  background-image: none !important;
+  background: var(--w-bg);
+  background-image: none;
   color: var(--w-text);
   font-family: var(--w-font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
 .game-wrap {
@@ -45,15 +51,7 @@ body {
 }
 
 /* hidden attributes must always win over our display rules */
-#table[hidden],
-#lobby[hidden],
-#waiting[hidden],
-#gameHead[hidden],
-#btnResign[hidden],
-#btnClose[hidden],
-.overlay[hidden],
-#toast[hidden],
-.timer[hidden],
+[hidden],
 .hidden { display: none !important; }
 
 /* ---------- game head ---------- */
@@ -701,9 +699,28 @@ body {
   box-shadow: 0 0 0 2px var(--w-yellow), 0 0 16px rgba(242, 194, 48, .55), 2px 4px 0 rgba(0, 0, 0, .45);
   z-index: 2;
 }
-.card.playable:hover {
+.card.playable:hover,
+.card.playable:focus-visible {
   transform: translateY(-22px);
   box-shadow: 0 0 0 2px var(--w-yellow), 0 0 22px rgba(242, 194, 48, .7), 2px 6px 0 rgba(0, 0, 0, .45);
+  z-index: 10;
+  outline: none;
+}
+@media (hover: none) {
+  .card.playable:hover { transform: translateY(-14px); }
+}
+
+.card.card-enter {
+  animation: cardDrop .18s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes cardDrop {
+  from { opacity: .65; transform: translateY(-16px) scale(1.06); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.stack.empty {
+  border: 1.5px dashed rgba(255, 255, 255, .25);
+  border-radius: 9px;
 }
 
 .card.dim { opacity: .66; filter: saturate(.65) brightness(.97); }
@@ -1029,4 +1046,119 @@ body {
 @media (max-width: 640px) {
   .score-pill { font-size: .66rem; padding: .32rem .6rem; }
   .rs-item { flex-wrap: wrap; }
+  .code-box { flex-direction: column; }
+}
+
+/* --- v2 stability & UX additions --- */
+.code-actions {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+}
+@media (max-width: 640px) {
+  .code-actions { flex-direction: row; }
+}
+
+.conn-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: .25rem;
+  vertical-align: middle;
+  background: #656d76;
+  transition: background .2s ease, box-shadow .2s ease;
+}
+.conn-dot.connected {
+  background: #3fb950;
+  box-shadow: 0 0 8px rgba(63, 185, 80, .65);
+}
+.conn-dot.connecting,
+.conn-dot.reconnecting {
+  background: var(--w-yellow);
+  box-shadow: 0 0 8px rgba(242, 194, 48, .65);
+  animation: blink 1s ease-in-out infinite;
+}
+.conn-dot.disconnected {
+  background: #ff7b72;
+  box-shadow: 0 0 8px rgba(255, 123, 114, .6);
+}
+
+.conn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  flex-wrap: wrap;
+  background: #231d12;
+  border: 1.5px solid rgba(242, 194, 48, .55);
+  border-radius: 12px;
+  padding: .55rem .9rem;
+  font-family: var(--w-font-mono);
+  font-size: .74rem;
+  color: var(--w-yellow);
+}
+.conn-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex: none;
+}
+
+.sort-btn {
+  position: absolute;
+  right: .85rem;
+  top: .5rem;
+  font-family: var(--w-font-mono);
+  font-size: .64rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  padding: .2rem .55rem;
+  background: var(--w-panel);
+  color: var(--w-muted);
+  border: 1px solid var(--w-line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color .12s ease, color .12s ease, background .12s ease;
+}
+.sort-btn:hover { border-color: var(--w-yellow); color: var(--w-text); }
+.sort-btn.active {
+  border-color: var(--w-yellow);
+  color: #1b1405;
+  background: var(--w-yellow);
+}
+.sort-btn:focus-visible,
+#btnCopyLink:focus-visible,
+#btnRetryNow:focus-visible,
+#btnClaimWin:focus-visible,
+#btnLostRetry:focus-visible {
+  outline: 2px solid var(--w-yellow);
+  outline-offset: 2px;
+}
+
+.rs-item.disabled { opacity: .45; cursor: not-allowed; }
+.rules-active {
+  margin: 0 0 .55rem;
+  padding-bottom: .45rem;
+  border-bottom: 1px solid var(--w-line);
+  color: var(--w-yellow);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse,
+  .timer.low,
+  .conn-dot.connecting,
+  .conn-dot.reconnecting,
+  .card.card-enter {
+    animation: none !important;
+  }
+  .card,
+  .stack,
+  .big-btn,
+  .act-btn,
+  .mini-btn {
+    transition: none !important;
+  }
 }
