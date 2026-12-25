@@ -53,25 +53,218 @@
   var HEARTBEAT_MS = 4000;
   var DEAD_LINK_MS = 13000;
   var JOIN_TIMEOUT_MS = 22000;
+  var P2P_FALLBACK_MS = 6500;
+  var RELAY_JOIN_TIMEOUT_MS = 9000;
   var MOVE_INFLIGHT_TIMEOUT_MS = 4500;
   var MAX_RECONNECT_ATTEMPTS = 6;
   var RECONNECT_DELAYS = [1200, 2200, 3500, 5000, 7500, 10000];
   var SIG_BACKOFF = [1000, 2000, 4000, 8000, 15000];
   var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  var RELAY_URL = "wss://broker.emqx.io:8084/mqtt";
 
+  // Working STUN + PeerJS EU/US TURN relays (openrelay.metered.ca was retired to 192.0.2.1).
   var ICE = {
     iceCandidatePoolSize: 4,
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
       { urls: "stun:stun.cloudflare.com:3478" },
-      { urls: "stun:openrelay.metered.ca:80" },
-      { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:80?transport=tcp", username: "openrelayproject", credential: "openrelayproject" },
-      { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" }
+      {
+        urls: [
+          "turn:eu-0.turn.peerjs.com:3478",
+          "turn:us-0.turn.peerjs.com:3478",
+          "turn:eu-0.turn.peerjs.com:3478?transport=tcp",
+          "turn:us-0.turn.peerjs.com:3478?transport=tcp"
+        ],
+        username: "peerjs",
+        credential: "peerjsp"
+      }
     ]
   };
+
+  /* ================= minimal MQTT 3.1.1 over WSS relay ================= */
+  var _te = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+  var _td = typeof TextDecoder !== "undefined" ? new TextDecoder() : null;
+
+  function mqttEncLen(n) {
+    var out = [];
+    do {
+      var b = n % 128;
+      n = Math.floor(n / 128);
+      if (n > 0) b |= 128;
+      out.push(b);
+    } while (n > 0);
+    return out;
+  }
+  function mqttEncStr(s) {
+    var b = _te.encode(s);
+    var out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 255;
+    out[1] = b.length & 255;
+    out.set(b, 2);
+    return out;
+  }
+  function mqttConcat(parts) {
+    var total = 0, i;
+    for (i = 0; i < parts.length; i++) total += parts[i].length;
+    var out = new Uint8Array(total), off = 0;
+    for (i = 0; i < parts.length; i++) { out.set(parts[i], off); off += parts[i].length; }
+    return out;
+  }
+  function mqttPktConnect(clientId) {
+    var body = mqttConcat([new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 45]), mqttEncStr(clientId)]);
+    return mqttConcat([new Uint8Array([0x10].concat(mqttEncLen(body.length))), body]);
+  }
+  function mqttPktSubscribe(pid, topic) {
+    var body = mqttConcat([new Uint8Array([(pid >> 8) & 255, pid & 255]), mqttEncStr(topic), new Uint8Array([0])]);
+    return mqttConcat([new Uint8Array([0x82].concat(mqttEncLen(body.length))), body]);
+  }
+  function mqttPktPublish(topic, text) {
+    var body = mqttConcat([mqttEncStr(topic), _te.encode(text)]);
+    return mqttConcat([new Uint8Array([0x30].concat(mqttEncLen(body.length))), body]);
+  }
+
+  function createMqttClient(url, subTopic, handlers) {
+    if (typeof WebSocket === "undefined" || !_te || !_td) {
+      setTimeout(function () { if (handlers.onError) handlers.onError("unsupported"); }, 0);
+      return { publish: function () {}, close: function () {}, ready: false };
+    }
+    var ws = null;
+    var buf = new Uint8Array(0);
+    var pingTimer = null;
+    var closed = false;
+    var subscribed = false;
+    var clientId = "lzw_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    var api = {
+      ready: false,
+      publish: function (topic, obj) {
+        if (closed || !ws || ws.readyState !== 1) return false;
+        try {
+          ws.send(mqttPktPublish(topic, JSON.stringify(obj)));
+          return true;
+        } catch (e) {
+          return false;
+        }
+      },
+      close: function () {
+        if (closed) return;
+        closed = true;
+        api.ready = false;
+        clearInterval(pingTimer);
+        if (ws) {
+          try { if (ws.readyState === 1) ws.send(new Uint8Array([0xE0, 0x00])); } catch (e) {}
+          try { ws.close(); } catch (e) {}
+          ws = null;
+        }
+      }
+    };
+
+    function drain() {
+      var off = 0;
+      while (off + 2 <= buf.length) {
+        var hdr = buf[off];
+        var type = hdr >> 4;
+        var mult = 1, rem = 0, i = off + 1, doneLen = false;
+        while (i < buf.length) {
+          var b = buf[i++];
+          rem += (b & 127) * mult;
+          mult *= 128;
+          if ((b & 128) === 0) { doneLen = true; break; }
+          if (mult > 2097152) { api.close(); return; }
+        }
+        if (!doneLen || i + rem > buf.length) break;
+        var pStart = i, pEnd = i + rem;
+        if (type === 2) { // CONNACK
+          if (rem >= 2 && buf[pStart + 1] === 0) {
+            try { ws.send(mqttPktSubscribe(1, subTopic)); } catch (e) {}
+          } else {
+            if (handlers.onError) handlers.onError("connack");
+            api.close();
+            return;
+          }
+        } else if (type === 9) { // SUBACK
+          if (!subscribed) {
+            subscribed = true;
+            api.ready = true;
+            pingTimer = setInterval(function () {
+              if (!closed && ws && ws.readyState === 1) {
+                try { ws.send(new Uint8Array([0xC0, 0x00])); } catch (e) {}
+              }
+            }, 25000);
+            if (handlers.onReady) handlers.onReady();
+          }
+        } else if (type === 3) { // PUBLISH
+          var qos = (hdr >> 1) & 3;
+          var tLen = (buf[pStart] << 8) | buf[pStart + 1];
+          var topic = _td.decode(buf.subarray(pStart + 2, pStart + 2 + tLen));
+          var mStart = pStart + 2 + tLen + (qos > 0 ? 2 : 0);
+          var raw = _td.decode(buf.subarray(mStart, pEnd));
+          try {
+            var parsed = JSON.parse(raw);
+            if (handlers.onMessage) handlers.onMessage(topic, parsed);
+          } catch (e) {}
+        }
+        off = pEnd;
+      }
+      buf = off > 0 ? buf.subarray(off) : buf;
+    }
+
+    try {
+      ws = new WebSocket(url, "mqtt");
+      ws.binaryType = "arraybuffer";
+    } catch (e) {
+      setTimeout(function () { if (handlers.onError) handlers.onError("ws-init"); }, 0);
+      return api;
+    }
+
+    ws.onopen = function () {
+      if (closed) return;
+      try { ws.send(mqttPktConnect(clientId)); } catch (e) {}
+    };
+    ws.onmessage = function (ev) {
+      if (closed || !(ev.data instanceof ArrayBuffer)) return;
+      buf = mqttConcat([buf, new Uint8Array(ev.data)]);
+      drain();
+    };
+    ws.onerror = function () {
+      if (!closed && handlers.onError) handlers.onError("ws-err");
+    };
+    ws.onclose = function () {
+      clearInterval(pingTimer);
+      api.ready = false;
+      if (!closed) {
+        closed = true;
+        if (handlers.onClose) handlers.onClose();
+      }
+    };
+    return api;
+  }
+
+  // Adapter giving a WSS relay session the exact same interface as a PeerJS DataConnection.
+  function createRelayConn(sendFn, closeFn) {
+    var handlers = {};
+    var rc = {
+      open: true,
+      transport: "relay",
+      on: function (ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return rc; },
+      _emit: function (ev, arg) {
+        var list = handlers[ev];
+        if (!list) return;
+        list.slice().forEach(function (fn) { fn(arg); });
+      },
+      send: function (msg) {
+        if (!rc.open) throw new Error("relay closed");
+        if (!sendFn(msg)) throw new Error("relay publish failed");
+      },
+      close: function () {
+        if (!rc.open) return;
+        rc.open = false;
+        if (closeFn) try { closeFn(); } catch (e) {}
+        rc._emit("close");
+      }
+    };
+    return rc;
+  }
 
   /* ================= session token & preferences ================= */
   function getSessionToken() {
@@ -175,6 +368,13 @@
   var role = null;             // "host" | "guest" | null
   var peer = null;
   var conn = null;
+  var hostRelay = null;        // host: background WSS MQTT listener for relay fallback
+  var hostRelayRetry = null;
+  var guestRelay = null;       // guest: WSS MQTT client when using relay fallback
+  var p2pFallbackTimer = null;
+  var relayJoinTimer = null;
+  var relayHelloTimer = null;
+  var activeTransport = "p2p"; // "p2p" | "relay"
   var connState = "idle";      // "idle" | "connecting" | "connected" | "reconnecting" | "disconnected"
   var state = null;            // host: full engine state
   var view = null;             // guest: last view received
@@ -312,8 +512,9 @@
     var dot = $("connDot");
     if (dot) {
       dot.className = "conn-dot " + nextState;
+      var modeLbl = activeTransport === "relay" ? "Relay" : "P2P";
       var tip = nextState === "connected"
-        ? ("Connected" + (rttMs !== null ? " (" + rttMs + "ms)" : ""))
+        ? ("Connected \u00B7 " + modeLbl + (rttMs !== null ? " (" + rttMs + "ms)" : ""))
         : nextState === "reconnecting" ? "Reconnecting\u2026"
         : nextState === "disconnected" ? "Disconnected"
         : "Connecting\u2026";
@@ -838,11 +1039,18 @@
       if (!opened) {
         if (role === "host") {
           toast("opponent couldn't finish connecting \u2014 waiting for retry");
+        } else if (guestRelay) {
+          // WSS relay fallback is already in progress; let it complete
+          return;
+        } else if (!view && c.transport !== "relay") {
+          // WebRTC P2P failed fast — immediately switch to WSS relay
+          connectGuestRelay(false);
+          return;
         } else if (!view) {
           setLobbyBusy(false);
           show("lobby");
           $("lobbyHint").className = "hint err";
-          $("lobbyHint").textContent = "couldn't reach that room peer-to-peer \u2014 check the code and try again";
+          $("lobbyHint").textContent = "couldn't reach room " + (roomCode || "") + " \u2014 check the code and try again";
         } else {
           scheduleGuestReconnect();
         }
@@ -869,7 +1077,11 @@
     c._forceDrop = drop;
 
     if (alreadyOpen) {
+      activeTransport = c.transport === "relay" ? "relay" : "p2p";
       clearTimeout(joinTimer);
+      clearTimeout(p2pFallbackTimer);
+      clearTimeout(relayJoinTimer);
+      clearTimeout(relayHelloTimer);
       clearTimeout(reconnectTimer);
       reconnectAttempt = 0;
       startHeartbeat(c);
@@ -879,8 +1091,16 @@
     c.on("open", function () {
       if (conn !== c || dropped) return;
       opened = true;
+      activeTransport = c.transport === "relay" ? "relay" : "p2p";
       clearTimeout(joinTimer);
+      clearTimeout(p2pFallbackTimer);
+      clearTimeout(relayJoinTimer);
+      clearTimeout(relayHelloTimer);
       clearTimeout(reconnectTimer);
+      if (activeTransport === "p2p" && guestRelay) {
+        try { guestRelay.close(); } catch (e) {}
+        guestRelay = null;
+      }
       reconnectAttempt = 0;
       startHeartbeat(c);
       attachIceMonitor(c, drop);
@@ -932,6 +1152,98 @@
   }
 
   /* ================= host room creation ================= */
+  function relayTopics(code) {
+    var base = "lzwhot/v2/" + code.toUpperCase();
+    return { c2h: base + "/c2h", h2c: base + "/h2c" };
+  }
+
+  function startHostRelay(code, onOpenedRoom) {
+    clearTimeout(hostRelayRetry);
+    if (hostRelay) { try { hostRelay.close(); } catch (e) {} hostRelay = null; }
+    var topics = relayTopics(code);
+    var client = null;
+    client = createMqttClient(RELAY_URL, topics.c2h, {
+      onReady: function () {
+        if (hostRelay !== client || role !== "host" || roomCode !== code) {
+          client.close();
+          return;
+        }
+        if (onOpenedRoom) onOpenedRoom();
+      },
+      onMessage: function (topic, env) {
+        if (hostRelay !== client || role !== "host" || roomCode !== code) return;
+        if (!env || typeof env !== "object" || !env.m || !env.cid) return;
+        var msg = env.m;
+        var cid = String(env.cid).slice(0, 40);
+        var tok = typeof env.tok === "string" ? env.tok.slice(0, 40) : null;
+
+        // Route ongoing messages for an already-active relay connection
+        if (conn && conn.transport === "relay" && conn._cid === cid) {
+          conn._emit("data", msg);
+          return;
+        }
+
+        // Only accept a new relay session on a "hello" handshake
+        if (msg.t !== "hello") return;
+        var activeHealthy = conn && conn.open && (Date.now() - lastSeenAt < DEAD_LINK_MS);
+        if (activeHealthy && (!guestToken || tok !== guestToken)) {
+          client.publish(topics.h2c, { to: cid, m: { t: "full" } });
+          return;
+        }
+
+        // Accept (or seamlessly reclaim) seat via relay
+        var old = conn;
+        conn = null;
+        if (old) { try { old.close(); } catch (e) {} }
+
+        var rc = createRelayConn(
+          function (payload) {
+            return !!(hostRelay && hostRelay.ready && hostRelay.publish(topics.h2c, { to: cid, m: payload }));
+          },
+          null
+        );
+        rc._cid = cid;
+        conn = rc;
+        wireConn(rc, true);
+        setConnState("connected");
+        hostHandle(msg, rc);
+      },
+      onClose: function () {
+        if (hostRelay !== client) return;
+        hostRelay = null;
+        if (conn && conn.transport === "relay" && conn._forceDrop) {
+          conn._forceDrop("relay-close");
+        }
+        if (role === "host" && roomCode === code) {
+          hostRelayRetry = setTimeout(function () {
+            if (role === "host" && roomCode === code && !hostRelay) startHostRelay(code);
+          }, 2500);
+        }
+      },
+      onError: function () {}
+    });
+    hostRelay = client;
+  }
+
+  function finishHostRoomOpen() {
+    if (role !== "host" || !roomCode) return;
+    if (!$("waiting").hidden || !$("table").hidden) return;
+    setLobbyBusy(false);
+    $("lobbyHint").textContent = "";
+    names = [myName, "Opponent"];
+    score = { a: 0, b: 0, d: 0 };
+    scoredState = null;
+    freshSides();
+    state = E.newGame(myRules);
+    turnEndsAt = 0;
+    pausedTurnLeftMs = 0;
+    resetRenderCache();
+    $("roomCode").textContent = roomCode;
+    $("waitingRules").textContent = "rules \u00B7 " + rulesText(myRules);
+    setConnState("connecting");
+    show("waiting");
+  }
+
   function createRoom() {
     if (busyLobby) return;
     role = "host";
@@ -947,9 +1259,17 @@
       if (role !== "host") return;
       attemptCreate();
     }, function () {
-      setLobbyBusy(false);
-      $("lobbyHint").className = "hint err";
-      $("lobbyHint").textContent = "networking library failed to load \u2014 check your connection";
+      if (role !== "host") return;
+      // PeerJS CDN unavailable — still open room over WSS relay!
+      roomCode = newCode();
+      startHostRelay(roomCode, finishHostRoomOpen);
+      setTimeout(function () {
+        if (role === "host" && $("waiting").hidden && $("table").hidden) {
+          setLobbyBusy(false);
+          $("lobbyHint").className = "hint err";
+          $("lobbyHint").textContent = "couldn't reach networking servers \u2014 check your connection";
+        }
+      }, 9000);
     });
   }
 
@@ -957,7 +1277,10 @@
     roomCode = newCode();
     destroyPeerOnly();
     sigRetryCount = 0;
-    var p = new Peer(peerId(roomCode), { debug: 0, config: ICE });
+    var thisCode = roomCode;
+    startHostRelay(thisCode);
+
+    var p = new Peer(peerId(thisCode), { debug: 0, config: ICE });
     peer = p;
 
     p.on("disconnected", function () {
@@ -969,20 +1292,7 @@
       if (peer !== p) return;
       sigRetryCount = 0;
       createTries = 0;
-      setLobbyBusy(false);
-      $("lobbyHint").textContent = "";
-      names = [myName, "Opponent"];
-      score = { a: 0, b: 0, d: 0 };
-      scoredState = null;
-      freshSides();
-      state = E.newGame(myRules);
-      turnEndsAt = 0;
-      pausedTurnLeftMs = 0;
-      resetRenderCache();
-      $("roomCode").textContent = roomCode;
-      $("waitingRules").textContent = "rules \u00B7 " + rulesText(myRules);
-      setConnState("connecting");
-      show("waiting");
+      finishHostRoomOpen();
     });
 
     p.on("connection", function (c) {
@@ -1043,6 +1353,11 @@
         attemptCreate();
         return;
       }
+      // If WSS relay is ready, stay open on relay instead of failing!
+      if (hostRelay && hostRelay.ready) {
+        finishHostRoomOpen();
+        return;
+      }
       setLobbyBusy(false);
       show("lobby");
       $("lobbyHint").className = "hint err";
@@ -1071,15 +1386,156 @@
       if (role !== "guest") return;
       connectGuestPeer(false);
     }, function () {
-      setLobbyBusy(false);
-      $("lobbyHint").className = "hint err";
-      $("lobbyHint").textContent = "networking library failed to load \u2014 check your connection";
+      if (role !== "guest") return;
+      connectGuestRelay(false);
     });
+  }
+
+  function connectGuestRelay(isReconnect) {
+    if (role !== "guest" || !roomCode) return;
+    if (conn && conn.open && connState === "connected") return;
+    clearTimeout(p2pFallbackTimer);
+    clearTimeout(relayJoinTimer);
+    clearTimeout(relayHelloTimer);
+    if (guestRelay) { try { guestRelay.close(); } catch (e) {} guestRelay = null; }
+
+    var code = roomCode;
+    var topics = relayTopics(code);
+    var cid = "g_" + Math.random().toString(36).slice(2, 10);
+    var client = null;
+    var rc = null;
+    var settled = false;
+
+    if (!isReconnect && !view) {
+      $("lobbyHint").className = "hint";
+      $("lobbyHint").textContent = "connecting via relay to room " + code + "\u2026";
+    }
+
+    function sendHello() {
+      if (!client || !client.ready) return;
+      client.publish(topics.c2h, {
+        cid: cid,
+        tok: myToken,
+        m: { t: "hello", name: myName, token: myToken }
+      });
+    }
+
+    relayJoinTimer = setTimeout(function () {
+      if (settled || role !== "guest" || roomCode !== code) return;
+      settled = true;
+      clearTimeout(relayHelloTimer);
+      if (client) { try { client.close(); } catch (e) {} }
+      if (guestRelay === client) guestRelay = null;
+      if (conn && conn.open && connState === "connected") return;
+
+      if (isReconnect || view) {
+        scheduleGuestReconnect();
+      } else {
+        destroyPeerOnly();
+        setLobbyBusy(false);
+        show("lobby");
+        $("lobbyHint").className = "hint err";
+        $("lobbyHint").textContent = "no room found with code " + code + " \u2014 check the code or ask the host to create a new room";
+      }
+    }, RELAY_JOIN_TIMEOUT_MS);
+
+    client = createMqttClient(RELAY_URL, topics.h2c, {
+      onReady: function () {
+        if (guestRelay !== client || settled) { client.close(); return; }
+        sendHello();
+        relayHelloTimer = setTimeout(function () {
+          if (!settled && guestRelay === client) sendHello();
+        }, 2400);
+      },
+      onMessage: function (topic, env) {
+        if (guestRelay !== client || !env || env.to !== cid || !env.m) return;
+        var msg = env.m;
+
+        if (!settled) {
+          settled = true;
+          clearTimeout(relayJoinTimer);
+          clearTimeout(relayHelloTimer);
+          clearTimeout(joinTimer);
+          clearTimeout(p2pFallbackTimer);
+
+          if (msg.t === "full") {
+            destroyPeerOnly();
+            setLobbyBusy(false);
+            show("lobby");
+            $("lobbyHint").className = "hint err";
+            $("lobbyHint").textContent = "room " + code + " already has two players";
+            return;
+          }
+
+          // Relay won! Tear down any pending PeerJS connection cleanly.
+          if (conn && conn.transport !== "relay") {
+            var oldConn = conn;
+            conn = null;
+            try { oldConn.close(); } catch (e) {}
+          }
+          if (peer) {
+            var oldPeer = peer;
+            peer = null;
+            try { oldPeer.destroy(); } catch (e) {}
+          }
+
+          rc = createRelayConn(
+            function (payload) {
+              return !!(guestRelay === client && client.ready && client.publish(topics.c2h, { cid: cid, tok: myToken, m: payload }));
+            },
+            function () {
+              if (guestRelay === client) {
+                guestRelay = null;
+                client.close();
+              }
+            }
+          );
+          conn = rc;
+          wireConn(rc, true);
+          guestHandle(msg, rc);
+          return;
+        }
+
+        if (rc && conn === rc) {
+          rc._emit("data", msg);
+        }
+      },
+      onClose: function () {
+        if (guestRelay !== client) return;
+        guestRelay = null;
+        clearTimeout(relayHelloTimer);
+        if (rc && conn === rc && rc._forceDrop) {
+          rc._forceDrop("relay-close");
+        }
+      },
+      onError: function () {
+        if (guestRelay !== client || settled) return;
+        settled = true;
+        clearTimeout(relayJoinTimer);
+        clearTimeout(relayHelloTimer);
+        guestRelay = null;
+        if (isReconnect || view) {
+          scheduleGuestReconnect();
+        } else if (!conn || !conn.open) {
+          // Let P2P continue if still trying; otherwise report error
+          if (!peer) {
+            setLobbyBusy(false);
+            show("lobby");
+            $("lobbyHint").className = "hint err";
+            $("lobbyHint").textContent = "couldn't reach the relay server \u2014 check your connection";
+          }
+        }
+      }
+    });
+    guestRelay = client;
   }
 
   function connectGuestPeer(isReconnect) {
     if (role !== "guest" || !roomCode) return;
     clearTimeout(joinTimer);
+    clearTimeout(p2pFallbackTimer);
+    clearTimeout(relayJoinTimer);
+    clearTimeout(relayHelloTimer);
     destroyPeerOnly();
     sigRetryCount = 0;
 
@@ -1098,11 +1554,20 @@
       conn = c;
       wireConn(c);
 
+      // If WebRTC P2P/TURN hasn't opened within 6.5s, automatically race WSS relay!
+      clearTimeout(p2pFallbackTimer);
+      p2pFallbackTimer = setTimeout(function () {
+        if (role !== "guest" || connState === "connected") return;
+        if (conn === c && !c.open) {
+          connectGuestRelay(isReconnect);
+        }
+      }, isReconnect ? 3500 : P2P_FALLBACK_MS);
+
       clearTimeout(joinTimer);
       joinTimer = setTimeout(function () {
         if (conn !== c) return;
         if (c.open && view && connState === "connected") return;
-        var hadConn = !!c;
+        if (guestRelay) return; // relay is already handling the join
         if (c._forceDrop) c._forceDrop("join-timeout");
         else {
           try { c.close(); } catch (e) {}
@@ -1112,9 +1577,7 @@
           setLobbyBusy(false);
           show("lobby");
           $("lobbyHint").className = "hint err";
-          $("lobbyHint").textContent = hadConn
-            ? "connected to the room but couldn't reach the host directly \u2014 try again or switch networks"
-            : "no room found with code " + roomCode + " \u2014 the host may have closed their page";
+          $("lobbyHint").textContent = "couldn't reach room " + roomCode + " \u2014 check the code or try again";
         }
       }, isReconnect ? 9000 : JOIN_TIMEOUT_MS);
     });
@@ -1123,10 +1586,16 @@
       if (peer !== p) return;
       var type = err && err.type;
       clearTimeout(joinTimer);
+      clearTimeout(p2pFallbackTimer);
+
+      // Before giving up on any PeerJS error, try WSS relay in case P2P/signaling is blocked
+      if (!guestRelay && role === "guest" && roomCode) {
+        connectGuestRelay(isReconnect);
+        return;
+      }
 
       if (isReconnect || view) {
         if (type === "peer-unavailable") {
-          // Host closed room completely; still let user retry or leave
           clearTimeout(reconnectTimer);
           setConnState("disconnected", "Room " + roomCode + " is no longer available");
           $("lostReason").textContent = "the host closed room " + roomCode + " or refreshed their page";
@@ -1166,7 +1635,8 @@
     render();
     reconnectTimer = setTimeout(function () {
       if (role !== "guest" || connState === "connected") return;
-      connectGuestPeer(true);
+      if (activeTransport === "relay" || reconnectAttempt >= 2) connectGuestRelay(true);
+      else connectGuestPeer(true);
     }, delay);
   }
 
@@ -1220,7 +1690,11 @@
   function destroyPeerOnly() {
     stopHeartbeat();
     clearTimeout(joinTimer);
+    clearTimeout(p2pFallbackTimer);
+    clearTimeout(relayJoinTimer);
+    clearTimeout(relayHelloTimer);
     clearTimeout(sigRetryTimer);
+    clearTimeout(hostRelayRetry);
     clearInFlight();
     if (conn) {
       var c = conn;
@@ -1231,6 +1705,16 @@
       var p = peer;
       peer = null;
       try { p.destroy(); } catch (e) {}
+    }
+    if (guestRelay) {
+      var gr = guestRelay;
+      guestRelay = null;
+      try { gr.close(); } catch (e) {}
+    }
+    if (hostRelay) {
+      var hr = hostRelay;
+      hostRelay = null;
+      try { hr.close(); } catch (e) {}
     }
   }
 
@@ -1485,7 +1969,7 @@
       if (role !== "guest") return;
       reconnectAttempt = 0;
       clearTimeout(reconnectTimer);
-      connectGuestPeer(true);
+      connectGuestRelay(true);
     });
   }
 
@@ -1516,7 +2000,7 @@
     $("btnLostRetry").addEventListener("click", function () {
       $("lostOverlay").hidden = true;
       reconnectAttempt = 0;
-      connectGuestPeer(true);
+      connectGuestRelay(true);
     });
   }
 
