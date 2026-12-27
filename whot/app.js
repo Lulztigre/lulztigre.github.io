@@ -61,6 +61,9 @@
   var SIG_BACKOFF = [1000, 2000, 4000, 8000, 15000];
   var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   var RELAY_URL = "wss://broker.emqx.io:8084/mqtt";
+  var ALLOWED_EMOTES = ["\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2D", "\uD83D\uDC40", "\uD83D\uDC4F"];
+  var HOST_SNAP_KEY = "whot_host_snap";
+  var HOST_SNAP_TTL_MS = 10 * 60 * 1000;
 
   // Working STUN + PeerJS EU/US TURN relays (openrelay.metered.ca was retired to 192.0.2.1).
   var ICE = {
@@ -281,10 +284,74 @@
   var myToken = getSessionToken();
 
   var sortHand = false;
+  var soundMuted = false;
   try {
     $("nameIn").value = localStorage.getItem("whot_name") || "";
     sortHand = localStorage.getItem("whot_sort") === "1";
+    soundMuted = localStorage.getItem("whot_muted") === "1";
   } catch (e) {}
+
+  /* ================= lightweight Web Audio SFX + Wake Lock ================= */
+  var audioCtx = null;
+  function getAudio() {
+    if (soundMuted) return null;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(function () {});
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function tone(freq, dur, type, vol, delay) {
+    var ctx = getAudio();
+    if (!ctx) return;
+    try {
+      var t0 = ctx.currentTime + (delay || 0);
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = type || "triangle";
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(vol || 0.08, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    } catch (e) {}
+  }
+  function playSfx(kind) {
+    if (soundMuted) return;
+    if (kind === "card") { tone(240, 0.06, "triangle", 0.07); tone(420, 0.05, "sine", 0.04, 0.02); }
+    else if (kind === "draw") { tone(190, 0.07, "sine", 0.06); }
+    else if (kind === "turn") { tone(523.25, 0.09, "sine", 0.055); tone(659.25, 0.12, "sine", 0.055, 0.075); }
+    else if (kind === "power") { tone(330, 0.08, "triangle", 0.08); tone(440, 0.09, "triangle", 0.08, 0.06); tone(587.33, 0.13, "triangle", 0.07, 0.12); }
+    else if (kind === "win") { tone(523.25, 0.11, "triangle", 0.08); tone(659.25, 0.11, "triangle", 0.08, 0.1); tone(783.99, 0.22, "triangle", 0.09, 0.2); }
+    else if (kind === "lose") { tone(330, 0.14, "sine", 0.06); tone(247, 0.22, "sine", 0.06, 0.13); }
+    else if (kind === "tick") { tone(880, 0.03, "sine", 0.025); }
+  }
+  function updateMuteBtn() {
+    var b = $("btnMute");
+    if (!b) return;
+    b.textContent = soundMuted ? "\uD83D\uDD07" : "\uD83D\uDD0A";
+    b.setAttribute("aria-label", soundMuted ? "Unmute sound" : "Mute sound");
+    b.classList.toggle("muted", soundMuted);
+  }
+  updateMuteBtn();
+
+  var wakeLock = null;
+  function requestWakeLock() {
+    if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+    if (wakeLock || $("table").hidden) return;
+    navigator.wakeLock.request("screen").then(function (s) {
+      wakeLock = s;
+      s.addEventListener("release", function () { wakeLock = null; });
+    }, function () {});
+  }
+  function releaseWakeLock() {
+    if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+  }
 
   function readName() {
     var n = ($("nameIn").value || "").trim().replace(/\s+/g, " ").slice(0, 16);
@@ -317,12 +384,20 @@
 
   /* ================= card art ================= */
   var SHAPE_ORDER = { circle: 0, triangle: 1, cross: 2, square: 3, star: 4, whot: 5 };
+  // Classic solid-filled Whot! geometric motifs (crisp at both center and mini corner pip sizes)
   var SHAPE_SVG = {
-    circle: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none"/></svg>',
-    triangle: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 20.5,19 3.5,19" fill="none"/></svg>',
-    cross: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5 L19 19 M19 5 L5 19" fill="none"/></svg>',
-    square: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5" fill="none"/></svg>',
-    star: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3 14.7,9.3 21.5,9.7 16.2,14 18,20.7 12,16.9 6,20.7 7.8,14 2.5,9.7 9.3,9.3" fill="none"/></svg>'
+    circle: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>',
+    triangle: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3.2 21.2,19.6 2.8,19.6"/></svg>',
+    cross: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.1 3.5h5.8v5.6h5.6v5.8h-5.6v5.6H9.1v-5.6H3.5V9.1h5.6z"/></svg>',
+    square: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.2" y="4.2" width="15.6" height="15.6" rx="1.8"/></svg>',
+    star: '<svg class="shape" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,2.4 14.95,8.85 22,9.45 16.6,14.05 18.2,21 12,17.25 5.8,21 7.4,14.05 2,9.45 9.05,8.85"/></svg>'
+  };
+  var PIP_SVG = {
+    circle: '<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/></svg>',
+    triangle: '<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,3.2 21.2,19.6 2.8,19.6"/></svg>',
+    cross: '<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.1 3.5h5.8v5.6h5.6v5.8h-5.6v5.6H9.1v-5.6H3.5V9.1h5.6z"/></svg>',
+    square: '<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.2" y="4.2" width="15.6" height="15.6" rx="1.8"/></svg>',
+    star: '<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,2.4 14.95,8.85 22,9.45 16.6,14.05 18.2,21 12,17.25 5.8,21 7.4,14.05 2,9.45 9.05,8.85"/></svg>'
   };
   var PW_BADGE = { 1: "HOLD", 2: "+2", 5: "+3", 8: "SUS", 14: "MKT" };
   var PW_TITLE = {
@@ -333,19 +408,23 @@
     14: "General market \u2014 everyone else draws 1"
   };
 
-  function cardHTML(idx, cls, interactive) {
+  function cardHTML(idx, cls, interactive, extraStyle) {
     var c = E.DECK[idx];
     var a11y = interactive
       ? ' role="button" tabindex="0" aria-label="Play ' + (c.s === "whot" ? "Whot 20" : c.s + " " + c.n) + '"'
       : "";
+    var styleAttr = extraStyle ? ' style="' + extraStyle + '"' : "";
     if (c.s === "whot") {
-      return '<div class="card whot ' + (cls || "") + '" data-idx="' + idx + '"' + a11y + ">" +
-        '<span class="num">20</span><span class="whot-mark">WHOT!</span><span class="num bot">20</span></div>';
+      return '<div class="card whot ' + (cls || "") + '" data-idx="' + idx + '"' + a11y + styleAttr + ">" +
+        '<span class="corner"><span class="num">20</span><span class="whot-pip">W</span></span>' +
+        '<span class="whot-emblem"><span class="whot-mark">WHOT!</span></span>' +
+        '<span class="corner bot"><span class="num">20</span><span class="whot-pip">W</span></span></div>';
     }
     var pw = PW_BADGE[c.n] ? '<span class="pw" title="' + PW_TITLE[c.n] + '">' + PW_BADGE[c.n] + "</span>" : "";
-    return '<div class="card ' + (cls || "") + '" data-idx="' + idx + '" title="' + c.s + " " + c.n + '"' + a11y + ">" +
-      '<span class="num">' + c.n + "</span>" + SHAPE_SVG[c.s] + pw +
-      '<span class="num bot">' + c.n + "</span></div>";
+    return '<div class="card ' + (cls || "") + '" data-idx="' + idx + '" title="' + c.s + " " + c.n + '"' + a11y + styleAttr + ">" +
+      '<span class="corner"><span class="num">' + c.n + "</span>" + PIP_SVG[c.s] + "</span>" +
+      pw + SHAPE_SVG[c.s] +
+      '<span class="corner bot"><span class="num">' + c.n + "</span>" + PIP_SVG[c.s] + "</span></div>";
   }
 
   function backsHTML(n) {
@@ -365,7 +444,7 @@
   }
 
   /* ================= runtime state ================= */
-  var role = null;             // "host" | "guest" | null
+  var role = null;             // "host" | "guest" | "bot" | null
   var peer = null;
   var conn = null;
   var hostRelay = null;        // host: background WSS MQTT listener for relay fallback
@@ -374,9 +453,11 @@
   var p2pFallbackTimer = null;
   var relayJoinTimer = null;
   var relayHelloTimer = null;
-  var activeTransport = "p2p"; // "p2p" | "relay"
+  var botTimer = null;
+  var botEmoteTimer = null;
+  var activeTransport = "p2p"; // "p2p" | "relay" | "local"
   var connState = "idle";      // "idle" | "connecting" | "connected" | "reconnecting" | "disconnected"
-  var state = null;            // host: full engine state
+  var state = null;            // host/bot: full engine state
   var view = null;             // guest: last view received
   var mySeat = 0;
   var myName = "Player";
@@ -390,6 +471,9 @@
   var createTries = 0;
   var pendingWhot = null;
   var busyLobby = false;
+  var rematchReady = [false, false];
+  var lastEmoteAt = 0;
+  var emotePopTimer = null;
 
   // timers & network health
   var turnEndsAt = 0;          // host: deadline epoch; guest: local skew-free deadline epoch
@@ -417,7 +501,11 @@
     marketN: -1,
     rulesSig: "",
     timerSig: "",
-    topCardIdx: -1
+    topCardIdx: -1,
+    lastMoveSeen: -1,
+    wasMyTurn: false,
+    overRevealed: false,
+    lastTickSec: -1
   };
 
   function resetRenderCache() {
@@ -428,12 +516,33 @@
     cache.rulesSig = "";
     cache.timerSig = "";
     cache.topCardIdx = -1;
+    cache.lastMoveSeen = -1;
+    cache.wasMyTurn = false;
+    cache.overRevealed = false;
+    cache.lastTickSec = -1;
+  }
+
+  var calloutTimer = null;
+  function showFeltCallout(text, tone) {
+    var el = $("feltCallout");
+    if (!el || !text) return;
+    clearTimeout(calloutTimer);
+    el.textContent = text;
+    el.className = "felt-callout" + (tone ? " " + tone : "");
+    el.hidden = false;
+    // restart pop animation
+    void el.offsetWidth;
+    el.classList.add("show");
+    calloutTimer = setTimeout(function () {
+      el.classList.remove("show");
+      calloutTimer = setTimeout(function () { el.hidden = true; }, 220);
+    }, 1650);
   }
 
   function freshSides() { sides = Math.random() < 0.5 ? [0, 1] : [1, 0]; }
 
   function countFinishedGame() {
-    if (role !== "host" || !state || !state.over || state === scoredState) return;
+    if ((role !== "host" && role !== "bot") || !state || !state.over || state === scoredState) return;
     scoredState = state;
     if (state.over.winner === null) score.d++;
     else if (state.over.winner === 0) score.a++;
@@ -441,13 +550,13 @@
   }
 
   function armTurnTimer(ms) {
-    if (role !== "host") return;
+    if (role !== "host" && role !== "bot") return;
     pausedTurnLeftMs = 0;
     turnEndsAt = (state && !state.over) ? (Date.now() + (ms > 0 ? ms : TURN_MS)) : 0;
   }
 
   function inject(v) {
-    var isPaused = connState !== "connected";
+    var isPaused = role !== "bot" && connState !== "connected";
     var leftMs = 0;
     if (state && !state.over) {
       leftMs = isPaused
@@ -459,15 +568,98 @@
     v.sides = sides.slice();
     v.turnLeftMs = leftMs;
     v.paused = isPaused;
+    v.rematchReady = rematchReady.slice();
     return v;
   }
 
   function currentView() {
-    if (role === "host") {
+    if (role === "host" || role === "bot") {
       if (!state) return null;
       return inject(E.view(state, 0));
     }
     return view;
+  }
+
+  /* ================= host refresh recovery snapshot ================= */
+  function saveHostSnapshot() {
+    if (role !== "host" || !roomCode || !state) return;
+    try {
+      sessionStorage.setItem(HOST_SNAP_KEY, JSON.stringify({
+        roomCode: roomCode,
+        myName: myName,
+        myRules: myRules,
+        names: names,
+        score: score,
+        sides: sides,
+        guestToken: guestToken,
+        state: state,
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
+  function clearHostSnapshot() {
+    try { sessionStorage.removeItem(HOST_SNAP_KEY); } catch (e) {}
+    if ($("resumeBar")) $("resumeBar").hidden = true;
+  }
+  function loadHostSnapshot() {
+    try {
+      var raw = sessionStorage.getItem(HOST_SNAP_KEY);
+      if (!raw) return null;
+      var snap = JSON.parse(raw);
+      if (!snap || !snap.roomCode || !snap.state || !Array.isArray(snap.state.hands)) return null;
+      if (Date.now() - (snap.savedAt || 0) > HOST_SNAP_TTL_MS) {
+        sessionStorage.removeItem(HOST_SNAP_KEY);
+        return null;
+      }
+      return snap;
+    } catch (e) { return null; }
+  }
+
+  /* ================= quick table emotes ================= */
+  function showEmotePop(emoji, who, fromSelf) {
+    var el = $("emotePop");
+    if (!el || ALLOWED_EMOTES.indexOf(emoji) < 0) return;
+    clearTimeout(emotePopTimer);
+    el.textContent = "";
+    var em = document.createElement("span");
+    em.className = "emote-ico";
+    em.textContent = emoji;
+    var lb = document.createElement("span");
+    lb.className = "emote-who";
+    lb.textContent = who;
+    el.appendChild(em);
+    el.appendChild(lb);
+    el.className = "emote-pop " + (fromSelf ? "from-me" : "from-opp");
+    el.hidden = false;
+    void el.offsetWidth;
+    el.classList.add("show");
+    emotePopTimer = setTimeout(function () {
+      el.classList.remove("show");
+      emotePopTimer = setTimeout(function () { el.hidden = true; }, 240);
+    }, 1700);
+  }
+
+  function sendEmote(emoji) {
+    if (ALLOWED_EMOTES.indexOf(emoji) < 0) return;
+    var now = Date.now();
+    if (now - lastEmoteAt < 1400) return;
+    lastEmoteAt = now;
+    showEmotePop(emoji, "you", true);
+    playSfx("card");
+    if (role === "bot") {
+      clearTimeout(botEmoteTimer);
+      if (Math.random() < 0.55) {
+        var replies = ["\uD83D\uDC40", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDC4F"];
+        var reply = replies[Math.floor(Math.random() * replies.length)];
+        botEmoteTimer = setTimeout(function () {
+          if (role === "bot" && !$("table").hidden) showEmotePop(reply, "Whot Bot", false);
+        }, 850);
+      }
+      return;
+    }
+    if (conn && conn.open) {
+      try { conn.send({ t: "emote", e: emoji }); } catch (e) {}
+    }
   }
 
   /* ================= UI helpers ================= */
@@ -503,8 +695,8 @@
     $("waiting").hidden = section !== "waiting";
     $("table").hidden = section !== "table";
     $("gameHead").hidden = section === "table";
-    if (section === "table") startTickLoop();
-    else stopTickLoop();
+    if (section === "table") { startTickLoop(); requestWakeLock(); }
+    else { stopTickLoop(); releaseWakeLock(); }
   }
 
   function setConnState(nextState, bannerMsg) {
@@ -512,9 +704,9 @@
     var dot = $("connDot");
     if (dot) {
       dot.className = "conn-dot " + nextState;
-      var modeLbl = activeTransport === "relay" ? "Relay" : "P2P";
+      var modeLbl = activeTransport === "local" ? "Solo Bot" : (activeTransport === "relay" ? "Relay" : "P2P");
       var tip = nextState === "connected"
-        ? ("Connected \u00B7 " + modeLbl + (rttMs !== null ? " (" + rttMs + "ms)" : ""))
+        ? ("Connected \u00B7 " + modeLbl + (rttMs !== null && activeTransport !== "local" ? " (" + rttMs + "ms)" : ""))
         : nextState === "reconnecting" ? "Reconnecting\u2026"
         : nextState === "disconnected" ? "Disconnected"
         : "Connecting\u2026";
@@ -586,8 +778,9 @@
     // identity + score + rules line
     $("myNameLbl").textContent = myName;
     $("oppNameLbl").textContent = oppName;
-    $("oppFanName").textContent = "\uD83D\uDC97 " + oppName;
-    $("brandSub").textContent = "Room " + (roomCode || "-----") + " \u00B7 " + rulesText(v.rules || myRules);
+    $("oppFanName").textContent = (role === "bot" ? "\uD83E\uDD16 " : "\uD83D\uDC97 ") + oppName;
+    $("brandSub").textContent = (role === "bot" ? "Solo vs Bot" : ("Room " + (roomCode || "-----"))) +
+      " \u00B7 " + rulesText(v.rules || myRules);
     renderRulesPopover(v.rules || myRules);
 
     var sc = v.score || { a: 0, b: 0, d: 0 };
@@ -607,6 +800,8 @@
     $("oppBar").classList.toggle("on", !v.over && v.turn === opp);
     $("myCount").textContent = v.counts[mySeat];
     $("oppCount").textContent = v.counts[opp];
+    if ($("youLastTag")) $("youLastTag").hidden = !!v.over || v.counts[mySeat] !== 1;
+    if ($("oppLastTag")) $("oppLastTag").hidden = !!v.over || v.counts[opp] !== 1;
 
     // felt: opponent fan (cached by count)
     if (cache.oppCount !== v.counts[opp]) {
@@ -640,13 +835,50 @@
       var animateDrop = cache.topCardIdx !== -1 && cache.topCardIdx !== top;
       cache.pileSig = pileSig;
       cache.topCardIdx = top;
+      var needInner = v.need
+        ? (PIP_SVG[v.need] || "") + "<span>need " + v.need + "</span>"
+        : "need";
       var ps = '<span class="need-badge' + (v.need ? " show" : "") + '" id="needBadge">' +
-        (v.need ? "need " + v.need : "need") + "</span>";
+        needInner + "</span>";
       if (n >= 3) ps += cardHTML(pile[n - 3], "under2", false);
       if (n >= 2) ps += cardHTML(pile[n - 2], "under1", false);
       ps += cardHTML(top, animateDrop ? "card-enter" : "", false);
       $("pileStack").innerHTML = ps;
     }
+
+    // Power-card / turn SFX & felt callout on new moves
+    if (v.moves > cache.lastMoveSeen) {
+      var isInitial = cache.lastMoveSeen === -1;
+      cache.lastMoveSeen = v.moves;
+      if (!isInitial && v.last) {
+        if (v.over) {
+          playSfx(v.over.winner === mySeat ? "win" : "lose");
+        } else if (v.last.kind === "draw") {
+          playSfx("draw");
+        } else if (v.last.kind === "play" && v.last.card !== undefined) {
+          var lc = E.DECK[v.last.card];
+          var isPow = lc && (lc.s === "whot" || lc.n === 1 || lc.n === 8 || lc.n === 14 ||
+            (lc.n === 2 && v.rules && v.rules.pick2) || (lc.n === 5 && v.rules && v.rules.pick3));
+          playSfx(isPow ? "power" : "card");
+          if (lc) {
+            if (lc.s === "whot" && v.need) showFeltCallout("WHOT! NEED " + v.need.toUpperCase(), "gold");
+            else if (lc.n === 1) showFeltCallout("HOLD ON!", "gold");
+            else if (lc.n === 8) showFeltCallout("SUSPENSION!", "gold");
+            else if (lc.n === 14) showFeltCallout("GENERAL MARKET!", "gold");
+            else if (lc.n === 2 && v.rules && v.rules.pick2) {
+              showFeltCallout(v.pending ? ("STACK +" + v.pending.amount + "!") : "PICK TWO (+2)", "alert");
+            } else if (lc.n === 5 && v.rules && v.rules.pick3) {
+              showFeltCallout(v.pending ? ("STACK +" + v.pending.amount + "!") : "PICK THREE (+3)", "alert");
+            }
+          }
+        }
+      }
+    }
+    if (myTurn && !cache.wasMyTurn && v.moves > 0) {
+      playSfx("turn");
+      if (navigator.vibrate) { try { navigator.vibrate(14); } catch (e) {} }
+    }
+    cache.wasMyTurn = myTurn;
 
     // turn strip + notes
     var tl;
@@ -656,7 +888,8 @@
     else if (v.pending) tl = oppName + " must stack or pick " + v.pending.amount;
     else tl = myTurn ? "Your turn" : oppName + "'s turn";
     $("turnLabel").textContent = tl;
-    $("turnLabel").className = "turn-strip" + (myTurn ? " mine" : "");
+    $("turnLabel").className = "turn-text" + (myTurn ? " mine" : "");
+    if ($("turnStrip")) $("turnStrip").className = "turn-strip" + (myTurn ? " mine" : "") + (v.pending && myTurn ? " urgent" : "");
 
     if (v.last) {
       var actor = v.last.seat === mySeat ? "you: " : oppName + ": ";
@@ -686,13 +919,22 @@
       (canAct ? "1" : "0") + "|" + (v.pending ? "1" : "0") + "|" + (inFlightMoves !== null ? "1" : "0");
     if (handSig !== cache.handSig) {
       cache.handSig = handSig;
-      $("hand").innerHTML = displayHand.map(function (idx) {
+      var count = displayHand.length;
+      var handEl = $("hand");
+      // Adaptive card spacing so <=6 cards never clip and large hands stay compact
+      var density = count <= 5 ? "loose" : count <= 7 ? "normal" : count <= 10 ? "tight" : "dense";
+      handEl.setAttribute("data-density", density);
+      var mid = (count - 1) / 2;
+      var useArc = count >= 2 && count <= 8;
+      handEl.innerHTML = displayHand.map(function (idx, pos) {
+        var rot = useArc ? ((pos - mid) * 1.45).toFixed(2) : "0";
+        var extra = "--rot:" + rot + "deg";
         if (canAct) {
           var isPlayable = !!playableMap[idx];
           var cls = isPlayable ? ("playable" + (v.pending ? " stackable" : "")) : "dim";
-          return cardHTML(idx, cls, isPlayable);
+          return cardHTML(idx, cls, isPlayable, extra);
         }
-        return cardHTML(idx, inFlightMoves !== null ? "dim" : "", false);
+        return cardHTML(idx, inFlightMoves !== null ? "dim" : "", false, extra);
       }).join("");
     }
     var myPts = v.points && v.points[mySeat] !== null ? v.points[mySeat] : 0;
@@ -734,6 +976,8 @@
     var o = v.over;
     if (!o) {
       $("overOverlay").hidden = true;
+      if ($("overHands")) $("overHands").hidden = true;
+      cache.overRevealed = false;
       rematchPending = false;
       return;
     }
@@ -764,23 +1008,77 @@
     os.appendChild(s1);
     os.appendChild(s2);
 
-    var canRematch = connState === "connected" && conn && conn.open && !rematchPending;
+    // Reveal both remaining hands at game over
+    var oh = $("overHands");
+    if (oh && v.allHands && !cache.overRevealed) {
+      cache.overRevealed = true;
+      oh.textContent = "";
+      var pairs = [
+        { label: "Your hand", cards: v.allHands[mySeat] || [] },
+        { label: oppName + "'s hand", cards: v.allHands[1 - mySeat] || [] }
+      ];
+      var anyCards = pairs[0].cards.length > 0 || pairs[1].cards.length > 0;
+      oh.hidden = !anyCards;
+      if (anyCards) {
+        pairs.forEach(function (group) {
+          var rowEl = document.createElement("div");
+          rowEl.className = "over-hand-row";
+          var lbl = document.createElement("div");
+          lbl.className = "over-hand-lbl";
+          lbl.textContent = group.label + (group.cards.length ? "" : " (empty!)");
+          rowEl.appendChild(lbl);
+          if (group.cards.length) {
+            var cardsEl = document.createElement("div");
+            cardsEl.className = "over-hand-cards";
+            cardsEl.innerHTML = sortCards(group.cards).map(function (idx) {
+              return cardHTML(idx, "mini", false);
+            }).join("");
+            rowEl.appendChild(cardsEl);
+          }
+          oh.appendChild(rowEl);
+        });
+      }
+    }
+
+    var rr = v.rematchReady || [false, false];
+    var iReady = !!rr[mySeat] || rematchPending;
+    var oppReady = !!rr[1 - mySeat];
+    var rn = $("rematchNote");
+    if (rn) {
+      if (role !== "bot" && oppReady && !iReady) {
+        rn.textContent = oppName + " wants a rematch!";
+        rn.className = "rematch-note invite";
+        rn.hidden = false;
+      } else if (role !== "bot" && iReady && !oppReady) {
+        rn.textContent = "Waiting for " + oppName + " to accept\u2026";
+        rn.className = "rematch-note";
+        rn.hidden = false;
+      } else {
+        rn.hidden = true;
+      }
+    }
+
+    var canRematch = role === "bot" || (connState === "connected" && conn && conn.open && !iReady);
     $("btnRematch").disabled = !canRematch;
-    $("btnRematch").textContent = rematchPending
-      ? "Waiting\u2026"
-      : (connState !== "connected" ? "Offline" : "Rematch");
+    $("btnRematch").textContent = role === "bot"
+      ? "Rematch"
+      : (connState !== "connected" ? "Offline"
+        : iReady ? "Waiting\u2026"
+        : oppReady ? "Accept rematch"
+        : "Rematch");
 
     $("overOverlay").hidden = false;
   }
 
   /* ================= skew-free turn clock ================= */
   function updateTimers(v) {
-    var yt = $("youTimer"), ot = $("oppTimer");
+    var yt = $("youTimer"), ot = $("oppTimer"), bar = $("turnBarFill");
     if (!v || v.over || $("table").hidden) {
       if (cache.timerSig !== "off") {
         cache.timerSig = "off";
         yt.hidden = true;
         ot.hidden = true;
+        if (bar) bar.style.transform = "scaleX(0)";
       }
       return;
     }
@@ -796,11 +1094,23 @@
         cache.timerSig = "off";
         yt.hidden = true;
         ot.hidden = true;
+        if (bar) bar.style.transform = "scaleX(0)";
       }
       return;
     }
+    if (bar) {
+      var pct = Math.max(0, Math.min(1, leftMs / TURN_MS));
+      bar.style.transform = "scaleX(" + pct.toFixed(3) + ")";
+      bar.classList.toggle("low", !paused && leftMs <= 5000);
+    }
     var left = Math.max(0, Math.ceil(leftMs / 1000));
     var low = !paused && left <= 5;
+    if (low && v.turn === mySeat && left > 0 && left !== cache.lastTickSec) {
+      cache.lastTickSec = left;
+      playSfx("tick");
+    } else if (!low) {
+      cache.lastTickSec = -1;
+    }
     var sig = v.turn + "|" + left + "|" + (low ? "1" : "0") + "|" + (paused ? "p" : "r");
     if (sig === cache.timerSig) return;
     cache.timerSig = sig;
@@ -816,7 +1126,9 @@
   function startTickLoop() {
     if (tickInterval) return;
     tickInterval = setInterval(function () {
-      if (role === "host" && state && !state.over && conn && conn.open && connState === "connected" && !$("table").hidden) {
+      var activeHost = role === "host" && state && !state.over && conn && conn.open && connState === "connected";
+      var activeBot = role === "bot" && state && !state.over;
+      if ((activeHost || activeBot) && !$("table").hidden) {
         if (turnEndsAt > 0 && Date.now() >= turnEndsAt) {
           var seat = state.turn;
           var r = E.apply(state, seat, { draw: true });
@@ -825,7 +1137,8 @@
             if (state.last) state.last.note = "Ran out of time \u2014 went to market";
           }
           armTurnTimer();
-          sendState();
+          if (role === "bot") { render(); scheduleBotTurn(); }
+          else sendState();
           return;
         }
       }
@@ -871,6 +1184,16 @@
 
   /* ================= moves ================= */
   function doMove(mv) {
+    if (role === "bot") {
+      if (!state || state.over || state.turn !== 0) return;
+      var rb = E.apply(state, 0, mv);
+      if (!rb.ok) { toast(rb.why); render(); return; }
+      state = rb.st;
+      armTurnTimer();
+      render();
+      scheduleBotTurn();
+      return;
+    }
     if (role === "host") {
       if (!state || state.over || state.turn !== 0 || connState !== "connected") return;
       var r = E.apply(state, 0, mv);
@@ -905,12 +1228,110 @@
   }
 
   function sendState() {
+    if (role === "host") saveHostSnapshot();
     if (role === "host" && conn && conn.open && state) {
       try {
         conn.send({ t: "s", v: inject(E.view(state, 1)) });
       } catch (e) {}
     }
     render();
+  }
+
+  /* ================= solo Whot Bot AI ================= */
+  function bestBotShape(hand) {
+    var counts = { circle: 0, triangle: 0, cross: 0, square: 0, star: 0 };
+    var pts = { circle: 0, triangle: 0, cross: 0, square: 0, star: 0 };
+    for (var i = 0; i < hand.length; i++) {
+      var c = E.DECK[hand[i]];
+      if (c && c.s !== "whot") {
+        counts[c.s]++;
+        pts[c.s] += (c.s === "star" ? 2 * c.n : c.n);
+      }
+    }
+    var best = E.SHAPES[0];
+    for (var s = 1; s < E.SHAPES.length; s++) {
+      var sh = E.SHAPES[s];
+      if (counts[sh] > counts[best] || (counts[sh] === counts[best] && pts[sh] > pts[best])) {
+        best = sh;
+      }
+    }
+    return best;
+  }
+
+  function chooseBotMove(st) {
+    var pl = E.playable(st, 1);
+    if (!pl.length) return { draw: true };
+    var hand = st.hands[1];
+    var oppLow = st.hands[0].length <= 2;
+
+    // Score each legal play: check-up first, then power cards when opponent is low, then high points, save Whot last
+    var bestIdx = pl[0], bestScore = -1e9;
+    for (var i = 0; i < pl.length; i++) {
+      var idx = pl[i];
+      var c = E.DECK[idx];
+      var sc = (c.s === "star" ? 2 * c.n : c.n);
+      if (hand.length === 1) sc += 1000;
+      if (c.s === "whot") {
+        sc = pl.length === 1 ? 50 : -50;
+      } else {
+        var isP2 = c.n === 2 && st.rules.pick2;
+        var isP3 = c.n === 5 && st.rules.pick3;
+        if (isP3) sc += oppLow ? 160 : 45;
+        else if (isP2) sc += oppLow ? 140 : 35;
+        else if (c.n === 14) sc += oppLow ? 120 : 30;
+        else if (c.n === 1 || c.n === 8) sc += oppLow ? 95 : 22;
+      }
+      if (sc > bestScore) { bestScore = sc; bestIdx = idx; }
+    }
+    var chosen = E.DECK[bestIdx];
+    if (chosen.s === "whot") {
+      var rem = hand.filter(function (x) { return x !== bestIdx; });
+      return { play: bestIdx, call: bestBotShape(rem) };
+    }
+    return { play: bestIdx };
+  }
+
+  function scheduleBotTurn() {
+    clearTimeout(botTimer);
+    if (role !== "bot" || !state || state.over || state.turn !== 1) return;
+    var delay = 720 + Math.floor(Math.random() * 440);
+    botTimer = setTimeout(function () {
+      if (role !== "bot" || !state || state.over || state.turn !== 1) return;
+      var mv = chooseBotMove(state);
+      var r = E.apply(state, 1, mv);
+      if (!r.ok) r = E.apply(state, 1, { draw: true });
+      if (r.ok) {
+        state = r.st;
+        armTurnTimer();
+        render();
+        if (!state.over && state.turn === 1) scheduleBotTurn();
+      }
+    }, delay);
+  }
+
+  function startBotGame() {
+    if (busyLobby) return;
+    destroyPeerOnly();
+    clearHostSnapshot();
+    role = "bot";
+    mySeat = 0;
+    roomCode = "SOLO";
+    activeTransport = "local";
+    myName = readName();
+    rememberName(myName);
+    myRules = readRules();
+    names = [myName, "Whot Bot"];
+    score = { a: 0, b: 0, d: 0 };
+    scoredState = null;
+    rematchReady = [false, false];
+    freshSides();
+    state = E.newGame(myRules);
+    armTurnTimer();
+    resetRenderCache();
+    setConnState("connected");
+    show("table");
+    render();
+    scheduleBotTurn();
   }
 
   function askCall(idx) {
@@ -927,10 +1348,23 @@
   function peerId(code) { return "lzwhot" + code.toLowerCase(); }
 
   function startGame() {
+    if (role === "bot") {
+      countFinishedGame();
+      freshSides();
+      state = E.newGame(myRules);
+      rematchReady = [false, false];
+      rematchPending = false;
+      armTurnTimer();
+      resetRenderCache();
+      render();
+      scheduleBotTurn();
+      return;
+    }
     if (role !== "host" || !conn || !conn.open) return;
     countFinishedGame();
     freshSides();
     state = E.newGame(myRules);
+    rematchReady = [false, false];
     rematchPending = false;
     armTurnTimer();
     resetRenderCache();
@@ -988,14 +1422,25 @@
       var rr = E.resign(state, 1);
       if (rr.ok) {
         state = rr.st;
+        rematchReady = [false, false];
         armTurnTimer();
       }
       sendState();
       return;
     }
     if (msg.t === "rematch") {
-      if (state.over) startGame();
-      else sendState();
+      if (state.over) {
+        rematchReady[1] = true;
+        if (rematchReady[0] && rematchReady[1]) startGame();
+        else sendState();
+      } else {
+        sendState();
+      }
+      return;
+    }
+    if (msg.t === "emote" && typeof msg.e === "string" && ALLOWED_EMOTES.indexOf(msg.e) >= 0) {
+      showEmotePop(msg.e, names[1] || "Opponent", false);
+      playSfx("card");
     }
   }
 
@@ -1233,15 +1678,59 @@
     names = [myName, "Opponent"];
     score = { a: 0, b: 0, d: 0 };
     scoredState = null;
+    rematchReady = [false, false];
     freshSides();
     state = E.newGame(myRules);
     turnEndsAt = 0;
     pausedTurnLeftMs = 0;
     resetRenderCache();
+    saveHostSnapshot();
     $("roomCode").textContent = roomCode;
     $("waitingRules").textContent = "rules \u00B7 " + rulesText(myRules);
     setConnState("connecting");
     show("waiting");
+  }
+
+  function resumeHostRoom(snap) {
+    if (!snap || busyLobby) return;
+    role = "host";
+    mySeat = 0;
+    roomCode = snap.roomCode;
+    myName = snap.myName || readName();
+    myRules = snap.myRules || readRules();
+    names = Array.isArray(snap.names) ? snap.names.slice(0, 2) : [myName, "Opponent"];
+    score = snap.score || { a: 0, b: 0, d: 0 };
+    sides = Array.isArray(snap.sides) ? snap.sides.slice(0, 2) : [0, 1];
+    guestToken = snap.guestToken || null;
+    state = snap.state;
+    scoredState = null;
+    rematchReady = [false, false];
+    pausedTurnLeftMs = TURN_MS;
+    turnEndsAt = 0;
+    resetRenderCache();
+    if ($("resumeBar")) $("resumeBar").hidden = true;
+    setLobbyBusy(false);
+
+    // Re-open relay + PeerJS under the exact same room code so guest can auto-reconnect
+    startHostRelay(roomCode);
+    ensurePeerJS().then(function () {
+      if (role !== "host" || roomCode !== snap.roomCode) return;
+      var p = new Peer(peerId(roomCode), { debug: 0, config: ICE });
+      peer = p;
+      p.on("disconnected", function () { if (peer === p) scheduleSigReconnect(p); });
+      p.on("connection", function (c) {
+        if (peer !== p) { try { c.close(); } catch (e) {} return; }
+        if (conn) { var prev = conn; conn = null; try { prev.close(); } catch (e) {} }
+        conn = c;
+        wireConn(c);
+      });
+      p.on("error", function () {});
+    }, function () {});
+
+    show("table");
+    setConnState("disconnected", "Room " + roomCode + " restored \u2014 waiting for opponent to reconnect\u2026");
+    render();
+    toast("room " + roomCode + " restored");
   }
 
   function createRoom() {
@@ -1663,6 +2152,12 @@
       $("lobbyHint").textContent = "room " + roomCode + " already has two players";
       return;
     }
+    if (msg.t === "emote" && typeof msg.e === "string" && ALLOWED_EMOTES.indexOf(msg.e) >= 0) {
+      var senderName = (view && view.names && view.names[0]) || "Opponent";
+      showEmotePop(msg.e, senderName, false);
+      playSfx("card");
+      return;
+    }
     if (msg.t === "s" && msg.v) {
       var wasHidden = $("table").hidden;
       var wasReconnecting = !wasHidden && connState !== "connected";
@@ -1672,7 +2167,8 @@
         ? (Date.now() + view.turnLeftMs)
         : 0;
       clearInFlight();
-      rematchPending = false;
+      if (!view.over) rematchPending = false;
+      else if (view.rematchReady && view.rematchReady[mySeat]) rematchPending = true;
       clearTimeout(joinTimer);
       clearTimeout(reconnectTimer);
       reconnectAttempt = 0;
@@ -1720,6 +2216,9 @@
 
   function resetToLobby(hintMsg, isErr) {
     clearTimeout(reconnectTimer);
+    clearTimeout(botTimer);
+    clearTimeout(botEmoteTimer);
+    clearHostSnapshot();
     destroyPeerOnly();
     stopTickLoop();
     role = null;
@@ -1728,7 +2227,9 @@
     roomCode = null;
     guestToken = null;
     pendingWhot = null;
+    rematchReady = [false, false];
     rematchPending = false;
+    activeTransport = "p2p";
     turnEndsAt = 0;
     pausedTurnLeftMs = 0;
     reconnectAttempt = 0;
@@ -1740,6 +2241,7 @@
     $("overOverlay").hidden = true;
     $("lostOverlay").hidden = true;
     $("connBanner").hidden = true;
+    if ($("emotePop")) $("emotePop").hidden = true;
     if ($("rulesBox")) $("rulesBox").open = false;
 
     setLobbyBusy(false);
@@ -1751,6 +2253,7 @@
   /* ================= browser visibility / online recovery ================= */
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState !== "visible") return;
+    if (!$("table").hidden) requestWakeLock();
     if (peer && peer.disconnected && !peer.destroyed) {
       try { peer.reconnect(); } catch (e) {}
     }
@@ -1788,6 +2291,32 @@
     $("lobbyHint").className = "hint";
     createRoom();
   });
+
+  if ($("btnBot")) {
+    $("btnBot").addEventListener("click", function () {
+      $("lobbyHint").textContent = "";
+      $("lobbyHint").className = "hint";
+      startBotGame();
+    });
+  }
+
+  if ($("btnResumeRoom")) {
+    $("btnResumeRoom").addEventListener("click", function () {
+      var snap = loadHostSnapshot();
+      if (snap) resumeHostRoom(snap);
+      else clearHostSnapshot();
+    });
+  }
+  if ($("btnDismissResume")) {
+    $("btnDismissResume").addEventListener("click", clearHostSnapshot);
+  }
+
+  if ($("emoteBar")) {
+    $("emoteBar").addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-emote]");
+      if (b) sendEmote(b.getAttribute("data-emote"));
+    });
+  }
 
   $("btnJoin").addEventListener("click", function () {
     var code = $("codeIn").value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
@@ -1883,6 +2412,15 @@
     });
   }
 
+  if ($("btnMute")) {
+    $("btnMute").addEventListener("click", function () {
+      soundMuted = !soundMuted;
+      try { localStorage.setItem("whot_muted", soundMuted ? "1" : "0"); } catch (e) {}
+      updateMuteBtn();
+      if (!soundMuted) playSfx("card");
+    });
+  }
+
   $("shapePick").innerHTML = E.SHAPES.map(function (s) {
     return '<button type="button" data-shape="' + s + '">' + SHAPE_SVG[s] + "<span>" + s + "</span></button>";
   }).join("");
@@ -1919,11 +2457,20 @@
 
   // hold-to-resign
   function doResign() {
+    if (role === "bot") {
+      if (state && !state.over) {
+        clearTimeout(botTimer);
+        var rb = E.resign(state, 0);
+        if (rb.ok) { state = rb.st; armTurnTimer(); render(); }
+      }
+      return;
+    }
     if (role === "host") {
       if (state && !state.over) {
         var r = E.resign(state, 0);
         if (r.ok) {
           state = r.st;
+          rematchReady = [false, false];
           armTurnTimer();
           sendState();
         }
@@ -1981,12 +2528,18 @@
   });
 
   $("btnRematch").addEventListener("click", function () {
+    if (role === "bot") {
+      startGame();
+      return;
+    }
     if (connState !== "connected" || !conn || !conn.open) {
       toast("waiting for opponent to reconnect");
       return;
     }
     if (role === "host") {
-      startGame();
+      rematchReady[0] = true;
+      if (rematchReady[0] && rematchReady[1]) startGame();
+      else sendState();
     } else if (!rematchPending) {
       rematchPending = true;
       render();
@@ -2008,15 +2561,25 @@
     destroyPeerOnly();
   });
 
-  /* ================= initial URL ?room=CODE prefill ================= */
+  /* ================= initial URL ?room=CODE prefill & host recovery ================= */
+  var hadInvite = false;
   try {
     var params = new URLSearchParams(location.search);
     var invite = (params.get("room") || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
     if (invite.length === 5) {
+      hadInvite = true;
       $("codeIn").value = invite;
       $("lobbyHint").textContent = "room " + invite + " prefilled \u2014 tap Join room";
     }
   } catch (e) {}
+
+  if (!hadInvite) {
+    var savedHost = loadHostSnapshot();
+    if (savedHost && $("resumeBar") && $("resumeCode")) {
+      $("resumeCode").textContent = savedHost.roomCode;
+      $("resumeBar").hidden = false;
+    }
+  }
 
   show("lobby");
 })();

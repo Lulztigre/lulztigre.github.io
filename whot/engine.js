@@ -298,12 +298,13 @@
   }
 
   // Per-seat projection for the UI (mirrors whotView, plus points/playable).
-  // Opponent points remain hidden until the game is over.
+  // Opponent points and hands remain hidden until the game is over.
   function view(st, seat) {
     return {
       seat: seat,
       n: st.n,
       hand: st.hands[seat] ? st.hands[seat].slice() : null,
+      allHands: st.over ? st.hands.map(function (h) { return h.slice(); }) : null,
       counts: st.hands.map(function (h) { return h.length; }),
       points: st.hands.map(function (h, i) { return (st.over || i === seat) ? score(h) : null; }),
       marketN: st.market.length,

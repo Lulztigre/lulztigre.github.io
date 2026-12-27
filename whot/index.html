@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Whot! // 2-Player Card Table — lulztigre.pw</title>
-  <meta name="description" content="Play Whot! with a friend: two players, one market, WebRTC room codes. Lowest points when the market dries wins.">
+  <meta name="description" content="Play Whot! with a friend: two players, one market, instant room codes. Lowest points when the market dries wins.">
+  <meta name="theme-color" content="#0b100e">
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
 
   <!-- Fonts -->
@@ -12,72 +13,122 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;900&family=IBM+Plex+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
-  <!-- Self-contained table styles (no 318KB blog stylesheet overhead) -->
-  <link rel="stylesheet" href="style.css?v=2">
+  <!-- Self-contained table styles -->
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <div class="game-wrap">
   <header class="game-head" id="gameHead">
+    <div class="hero-crest" aria-hidden="true">
+      <div class="crest-card c-left">
+        <span class="c-num">5</span>
+        <svg viewBox="0 0 24 24"><polygon points="12,2.5 14.9,8.9 21.8,9.5 16.5,14.1 18.1,21 12,17.2 5.9,21 7.5,14.1 2.2,9.5 9.1,8.9"/></svg>
+      </div>
+      <div class="crest-card c-mid">
+        <span class="c-num">20</span>
+        <span class="c-whot">WHOT!</span>
+      </div>
+      <div class="crest-card c-right">
+        <span class="c-num">14</span>
+        <svg viewBox="0 0 24 24"><polygon points="12,3.5 21,19.5 3,19.5"/></svg>
+      </div>
+    </div>
     <div class="eyebrow">lulztigre.pw // card table</div>
     <h1>WHOT<span class="accent">!</span></h1>
     <p class="sub">two players &middot; one market &middot; check up</p>
-    <a href="../">&larr; back home</a>
+    <a class="back-link" href="../">&larr; back home</a>
   </header>
 
   <!-- lobby -->
   <section id="lobby" class="panel">
-    <input id="nameIn" type="text" maxlength="16" placeholder="YOUR NAME" autocomplete="nickname" spellcheck="false" aria-label="Your name">
-    <button class="big-btn" id="btnCreate" type="button">Create room</button>
-    <div class="or">or join a friend</div>
-    <input id="codeIn" type="text" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code">
-    <button class="big-btn ghost" id="btnJoin" type="button">Join room</button>
+    <div class="resume-bar" id="resumeBar" hidden>
+      <div class="resume-copy">
+        <b>Unfinished room <span id="resumeCode">-----</span></b>
+        <span>Pick up where you left off</span>
+      </div>
+      <div class="resume-actions">
+        <button class="mini-btn primary" id="btnResumeRoom" type="button">Resume</button>
+        <button class="mini-btn" id="btnDismissResume" type="button" aria-label="Dismiss">&times;</button>
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label class="field-label" for="nameIn">Your name</label>
+      <input id="nameIn" type="text" maxlength="16" placeholder="ENTER NAME" autocomplete="nickname" spellcheck="false" aria-label="Your name">
+    </div>
+
+    <button class="big-btn" id="btnCreate" type="button">
+      <span>Create room</span>
+    </button>
+
+    <div class="or"><span>or join a friend</span></div>
+
+    <div class="join-row">
+      <input id="codeIn" type="text" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code">
+      <button class="big-btn ghost" id="btnJoin" type="button">Join room</button>
+    </div>
+
+    <button class="bot-btn" id="btnBot" type="button">🤖 Play solo vs Whot Bot</button>
+
     <div class="rules-select">
-      <div class="rs-title">table rules <span>&mdash; the creator picks</span></div>
-      <label class="rs-item"><input type="checkbox" id="rulePick2" checked> <b>Pick two</b> <i>2 dumps 2 cards on the next player</i></label>
-      <label class="rs-item"><input type="checkbox" id="rulePick3" checked> <b>Pick three</b> <i>5 dumps 3 cards on the next player</i></label>
-      <label class="rs-item"><input type="checkbox" id="ruleStack"> <b>Stacking</b> <i>counter a pick with the same card: 2&rarr;4&rarr;6&hellip;</i></label>
+      <div class="rs-title">table rules <span>&mdash; host picks</span></div>
+      <label class="rs-item">
+        <span class="rs-copy"><b>Pick two</b> <i>2 dumps 2 cards on next player</i></span>
+        <input class="switch" type="checkbox" id="rulePick2" checked>
+      </label>
+      <label class="rs-item">
+        <span class="rs-copy"><b>Pick three</b> <i>5 dumps 3 cards on next player</i></span>
+        <input class="switch" type="checkbox" id="rulePick3" checked>
+      </label>
+      <label class="rs-item">
+        <span class="rs-copy"><b>Stacking</b> <i>counter picks: 2&rarr;4&rarr;6&hellip;</i></span>
+        <input class="switch" type="checkbox" id="ruleStack">
+      </label>
     </div>
     <p class="hint" id="lobbyHint" role="status" aria-live="polite"></p>
   </section>
 
   <!-- waiting for opponent -->
   <section id="waiting" class="panel" hidden>
-    <div class="stat" style="margin-bottom:.4rem;letter-spacing:.14em;text-transform:uppercase">room is open</div>
-    <div class="code-box">
+    <div class="wait-badge"><span class="conn-dot connecting"></span> room is open</div>
+    <div class="code-tray">
       <span id="roomCode">-----</span>
-      <div class="code-actions">
-        <button class="mini-btn" id="btnCopy" type="button">copy code</button>
-        <button class="mini-btn" id="btnCopyLink" type="button">copy link</button>
-      </div>
     </div>
-    <p class="pulse">waiting for opponent&hellip;</p>
-    <p class="hint">share the code or invite link — they join from this same page</p>
+    <div class="code-actions">
+      <button class="mini-btn primary" id="btnCopyLink" type="button">Copy invite link</button>
+      <button class="mini-btn" id="btnCopy" type="button">Copy code</button>
+    </div>
+    <p class="pulse">waiting for opponent to join&hellip;</p>
     <p class="hint" id="waitingRules"></p>
-    <button class="mini-btn" id="btnCancel" type="button">cancel</button>
+    <button class="mini-btn ghost-cancel" id="btnCancel" type="button">Cancel room</button>
   </section>
 
   <!-- table -->
   <section id="table" hidden>
     <div class="topbar">
       <div class="brand">
-        <span class="brand-ico">🃏</span>
-        <div>
-          <div class="brand-title">Whot! <span class="fire">🔥</span> <span class="conn-dot" id="connDot" title="Connected" aria-label="Connected"></span></div>
+        <span class="brand-ico" aria-hidden="true">W</span>
+        <div class="brand-text">
+          <div class="brand-title"><span>Whot<span class="accent">!</span></span><span class="conn-dot" id="connDot" title="Connected" aria-label="Connected"></span></div>
           <div class="brand-sub" id="brandSub">Friendly &middot; Two-player table</div>
         </div>
       </div>
-      <div class="score-pill" title="series score">score <b id="scoreYou">0</b><span class="score-sep">:</span><b id="scoreOpp">0</b><span id="scoreDraws"></span></div>
+      <div class="score-pill" title="series score">
+        <span class="score-lbl">score</span>
+        <b id="scoreYou">0</b><span class="score-sep">:</span><b id="scoreOpp">0</b><span id="scoreDraws"></span>
+      </div>
       <div class="top-actions">
-        <button class="pill" id="btnResign" type="button">Hold to resign</button>
-        <button class="circle-btn" id="btnClose" type="button" aria-label="Leave table">&times;</button>
+        <button class="circle-btn" id="btnMute" type="button" aria-label="Mute sound" title="Toggle sound">🔊</button>
+        <button class="pill resign-pill" id="btnResign" type="button"><span class="resign-full">Hold to resign</span><span class="resign-short">Resign</span></button>
+        <button class="circle-btn danger" id="btnClose" type="button" aria-label="Leave table" title="Leave table">&times;</button>
       </div>
     </div>
 
     <div class="conn-banner" id="connBanner" hidden role="alert">
       <span id="connBannerText">Reconnecting&hellip;</span>
       <div class="conn-banner-actions">
-        <button class="mini-btn" id="btnRetryNow" type="button" hidden>retry now</button>
-        <button class="mini-btn" id="btnClaimWin" type="button" hidden>claim win</button>
+        <button class="mini-btn" id="btnRetryNow" type="button" hidden>Retry now</button>
+        <button class="mini-btn" id="btnClaimWin" type="button" hidden>Claim win</button>
       </div>
     </div>
 
@@ -85,27 +136,34 @@
       <div class="player-bar me" id="youBar">
         <span class="avatar">👑</span>
         <span class="pname" id="myNameLbl">You</span>
-        <span class="stat">🃏 <b id="myCount">5</b></span>
+        <span class="last-card-tag" id="youLastTag" hidden>LAST</span>
+        <span class="stat" title="Cards in hand"><span class="card-pip" aria-hidden="true"></span><b id="myCount">5</b></span>
         <span class="timer" id="youTimer" hidden>30s</span>
       </div>
       <div class="player-bar opp" id="oppBar">
         <span class="timer" id="oppTimer" hidden>30s</span>
-        <span class="stat">🃏 <b id="oppCount">5</b></span>
+        <span class="stat" title="Opponent cards"><span class="card-pip" aria-hidden="true"></span><b id="oppCount">5</b></span>
+        <span class="last-card-tag" id="oppLastTag" hidden>LAST</span>
         <span class="pname" id="oppNameLbl">Opponent</span>
-        <span class="avatar">💗</span>
+        <span class="avatar opp-av">💗</span>
       </div>
     </div>
 
-    <div class="turn-strip" id="turnLabel" role="status" aria-live="polite">&mdash;</div>
+    <div class="turn-strip" id="turnStrip" role="status" aria-live="polite">
+      <span class="turn-text" id="turnLabel">&mdash;</span>
+      <span class="turn-bar"><span class="turn-bar-fill" id="turnBarFill"></span></span>
+    </div>
 
     <div class="felt">
+      <div class="felt-rail" aria-hidden="true"></div>
+
       <div class="opp-hand">
         <div class="fan" id="oppFan"></div>
         <span class="name-pill"><span id="oppFanName">Opponent</span> <b id="oppFanCount">5</b></span>
       </div>
 
       <div class="center-row">
-        <div>
+        <div class="pile-col">
           <button id="marketBtn" type="button" aria-label="Go to market">
             <div class="stack" id="marketStack">
               <div class="card back under2"></div>
@@ -115,40 +173,56 @@
             <span class="stack-label">Market &middot; <span id="marketCount">43</span></span>
           </button>
         </div>
-        <div class="stack" id="pileStack">
-          <span class="need-badge" id="needBadge">need</span>
+        <div class="pile-col">
+          <div class="stack" id="pileStack">
+            <span class="need-badge" id="needBadge">need</span>
+          </div>
+          <span class="stack-label pile-sub">Pile</span>
         </div>
       </div>
 
+      <div class="felt-callout" id="feltCallout" hidden aria-live="polite"></div>
+      <div class="emote-pop" id="emotePop" hidden aria-live="polite"></div>
       <div class="last-pill" id="lastNote">&nbsp;</div>
     </div>
 
     <div class="bottom-bar">
       <span class="bottom-left" id="hintText">Tap a lifted card to play it</span>
-      <span class="bottom-left" id="moveCounter" style="flex:none"></span>
-      <div class="bottom-actions">
-        <button class="pill" id="btnDraw" type="button" disabled>Go to market</button>
-        <details class="rules-details" id="rulesBox">
-          <summary class="pill">Rules</summary>
-          <div class="rules-pop">
-            <p class="rules-active" id="rulesActiveLine"></p>
-            <ul>
-              <li><b>54 cards</b>: circle &amp; triangle 1&ndash;14 (no 6/9), cross &amp; square 1&ndash;14 (no 4/6/8/12), star 1&ndash;8, five Whot cards. 5 dealt each.</li>
-              <li>Match the pile-top card's <b>shape or number</b>, or play a Whot.</li>
-              <li><b>Whot</b>: you call a shape — opponent answers in that shape or draws.</li>
-              <li><b>1</b> hold on, <b>8</b> suspension: you play again. <b>2</b>/<b>5</b>: pick two/three (stackable if enabled). <b>14</b> general market: opponent draws 1, you play again.</li>
-              <li>No card? <b>Go to market</b> — that passes your turn. 30s on the clock, or you auto-draw.</li>
-              <li>Empty your hand = <b>check up</b>, you win.</li>
-              <li>Market runs dry = lowest <b>points</b> wins (stars count double). Ties draw. After 300 moves, points decide.</li>
-            </ul>
-          </div>
-        </details>
+      <div class="bottom-right">
+        <div class="emote-bar" id="emoteBar" aria-label="Quick reactions">
+          <button type="button" data-emote="🔥" aria-label="Fire reaction">🔥</button>
+          <button type="button" data-emote="😂" aria-label="Laugh reaction">😂</button>
+          <button type="button" data-emote="😭" aria-label="Cry reaction">😭</button>
+          <button type="button" data-emote="👀" aria-label="Eyes reaction">👀</button>
+          <button type="button" data-emote="👏" aria-label="Clap reaction">👏</button>
+        </div>
+        <span class="move-pill" id="moveCounter">move 0</span>
+        <div class="bottom-actions">
+          <button class="pill draw-pill" id="btnDraw" type="button" disabled>Go to market</button>
+          <details class="rules-details" id="rulesBox">
+            <summary class="pill">Rules</summary>
+            <div class="rules-pop">
+              <p class="rules-active" id="rulesActiveLine"></p>
+              <ul>
+                <li><b>54 cards</b>: circle &amp; triangle 1&ndash;14 (no 6/9), cross &amp; square 1&ndash;14 (no 4/6/8/12), star 1&ndash;8, five Whot cards. 5 dealt each.</li>
+                <li>Match the pile-top card's <b>shape or number</b>, or play a Whot.</li>
+                <li><b>Whot</b>: you call a shape — opponent answers in that shape or draws.</li>
+                <li><b>1</b> hold on, <b>8</b> suspension: you play again. <b>2</b>/<b>5</b>: pick two/three (stackable if enabled). <b>14</b> general market: opponent draws 1, you play again.</li>
+                <li>No card? <b>Go to market</b> — that passes your turn. 30s on the clock, or you auto-draw.</li>
+                <li>Empty your hand = <b>check up</b>, you win.</li>
+                <li>Market runs dry = lowest <b>points</b> wins (stars count double). Ties draw. After 300 moves, points decide.</li>
+              </ul>
+            </div>
+          </details>
+        </div>
       </div>
     </div>
 
     <div class="hand-shelf">
-      <span class="shelf-meta" id="myPoints">0 pts</span>
-      <button class="sort-btn" id="btnSort" type="button" aria-pressed="false" title="Sort your hand by shape and number">Sort</button>
+      <div class="shelf-head">
+        <span class="shelf-meta" id="myPoints">0 pts</span>
+        <button class="sort-btn" id="btnSort" type="button" aria-pressed="false" title="Sort your hand by shape and number">Sort</button>
+      </div>
       <div id="hand"></div>
     </div>
   </section>
@@ -157,19 +231,21 @@
 <!-- overlays -->
 <div class="overlay" id="callOverlay" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-label="Call a shape">
-    <h2>Whot!</h2>
-    <p class="reason">call your shape</p>
+    <h2>Whot<span class="accent">!</span></h2>
+    <p class="reason">Choose the shape your opponent must play</p>
     <div class="shape-pick" id="shapePick"></div>
-    <button class="mini-btn" id="btnCallCancel" type="button">cancel</button>
+    <button class="mini-btn" id="btnCallCancel" type="button">Cancel</button>
   </div>
 </div>
 
 <div class="overlay" id="overOverlay" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-label="Game over">
+  <div class="modal over-modal" role="dialog" aria-modal="true" aria-label="Game over">
     <h2 id="overTitle">Game over</h2>
     <p class="reason" id="overReason"></p>
     <div class="scoreline" id="overScore"></div>
-    <div style="display:flex;gap:.7rem;justify-content:center">
+    <div class="over-hands" id="overHands" hidden></div>
+    <p class="rematch-note" id="rematchNote" hidden></p>
+    <div class="modal-actions">
       <button class="act-btn primary" id="btnRematch" type="button">Rematch</button>
       <button class="act-btn" id="btnLeave" type="button">Leave</button>
     </div>
@@ -180,7 +256,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-label="Connection lost">
     <h2 class="lose">Connection lost</h2>
     <p class="reason" id="lostReason">the other player disconnected</p>
-    <div style="display:flex;gap:.7rem;justify-content:center">
+    <div class="modal-actions">
       <button class="act-btn primary" id="btnLostRetry" type="button">Try again</button>
       <button class="act-btn" id="btnLostBack" type="button">Back to lobby</button>
     </div>
@@ -189,8 +265,8 @@
 
 <div id="toast" hidden role="status" aria-live="polite"></div>
 
-<script src="engine.js?v=3"></script>
+<script src="engine.js?v=5"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js" defer></script>
-<script src="app.js?v=3" defer></script>
+<script src="app.js?v=5" defer></script>
 </body>
 </html>
