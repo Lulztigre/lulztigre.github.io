@@ -62,6 +62,9 @@
   var CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   var RELAY_URL = "wss://broker.emqx.io:8084/mqtt";
   var ALLOWED_EMOTES = ["\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2D", "\uD83D\uDC40", "\uD83D\uDC4F"];
+  var MAX_CHAT_LEN = 200;
+  var MAX_CHAT_MESSAGES = 100;
+  var CHAT_SEND_RATE_MS = 450;
   var HOST_SNAP_KEY = "whot_host_snap";
   var HOST_SNAP_TTL_MS = 10 * 60 * 1000;
 
@@ -330,6 +333,7 @@
     else if (kind === "win") { tone(523.25, 0.11, "triangle", 0.08); tone(659.25, 0.11, "triangle", 0.08, 0.1); tone(783.99, 0.22, "triangle", 0.09, 0.2); }
     else if (kind === "lose") { tone(330, 0.14, "sine", 0.06); tone(247, 0.22, "sine", 0.06, 0.13); }
     else if (kind === "tick") { tone(880, 0.03, "sine", 0.025); }
+    else if (kind === "chat") { tone(587.33, 0.055, "sine", 0.045); tone(783.99, 0.075, "sine", 0.04, 0.05); }
   }
   function updateMuteBtn() {
     var b = $("btnMute");
@@ -474,6 +478,13 @@
   var rematchReady = [false, false];
   var lastEmoteAt = 0;
   var emotePopTimer = null;
+  var chatMessages = [];
+  var chatOpen = false;
+  var chatUnread = 0;
+  var lastChatSentAt = 0;
+  var lastChatRecvAt = 0;
+  var chatPeekTimer = null;
+  var botChatTimer = null;
 
   // timers & network health
   var turnEndsAt = 0;          // host: deadline epoch; guest: local skew-free deadline epoch
@@ -593,6 +604,7 @@
         sides: sides,
         guestToken: guestToken,
         state: state,
+        chat: chatMessages.slice(-40),
         savedAt: Date.now()
       }));
     } catch (e) {}
@@ -662,6 +674,256 @@
     }
   }
 
+  /* ================= table chat ================= */
+  function sanitizeChatText(raw) {
+    if (typeof raw !== "string") return "";
+    return raw
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_CHAT_LEN);
+  }
+
+  function formatChatTime(ts) {
+    var d = new Date(ts || Date.now());
+    var h = String(d.getHours()).padStart(2, "0");
+    var m = String(d.getMinutes()).padStart(2, "0");
+    return h + ":" + m;
+  }
+
+  function updateChatUI() {
+    var btn = $("btnChat");
+    var badge = $("chatBadge");
+    var panel = $("chatPanel");
+    var status = $("chatStatus");
+    var input = $("chatIn");
+    var sendBtn = $("btnChatSend");
+    var empty = $("chatEmpty");
+
+    if (btn) {
+      btn.classList.toggle("open", chatOpen);
+      btn.setAttribute("aria-expanded", chatOpen ? "true" : "false");
+    }
+    if (panel) panel.hidden = !chatOpen;
+    if (badge) {
+      badge.hidden = chatUnread <= 0;
+      badge.textContent = chatUnread > 9 ? "9+" : String(chatUnread);
+    }
+    if (empty) empty.hidden = chatMessages.length > 0;
+
+    var canChat = role === "bot" || (connState === "connected" && conn && conn.open);
+    if (status) {
+      if (role === "bot") {
+        status.textContent = "Bot";
+        status.className = "chat-peer-status bot";
+      } else if (canChat) {
+        status.textContent = "Live";
+        status.className = "chat-peer-status";
+      } else {
+        status.textContent = "Offline";
+        status.className = "chat-peer-status offline";
+      }
+    }
+    if (input) {
+      input.disabled = !canChat;
+      input.placeholder = canChat ? "Send a message\u2026" : "Waiting for connection\u2026";
+    }
+    if (sendBtn) sendBtn.disabled = !canChat;
+  }
+
+  function hideChatPeek() {
+    var peek = $("chatPeek");
+    clearTimeout(chatPeekTimer);
+    if (!peek) return;
+    peek.classList.remove("show");
+    peek.hidden = true;
+  }
+
+  function showChatPeek(who, text) {
+    var peek = $("chatPeek");
+    if (!peek || chatOpen || $("table").hidden) return;
+    clearTimeout(chatPeekTimer);
+    peek.textContent = "";
+    var w = document.createElement("span");
+    w.className = "chat-peek-who";
+    w.textContent = who + ":";
+    var t = document.createElement("span");
+    t.className = "chat-peek-txt";
+    t.textContent = text;
+    peek.appendChild(w);
+    peek.appendChild(t);
+    peek.hidden = false;
+    void peek.offsetWidth;
+    peek.classList.add("show");
+    chatPeekTimer = setTimeout(function () {
+      peek.classList.remove("show");
+      chatPeekTimer = setTimeout(function () { peek.hidden = true; }, 220);
+    }, 3600);
+  }
+
+  function buildChatNode(entry) {
+    var wrap = document.createElement("div");
+    wrap.className = "chat-msg " + (entry.from === "me" ? "from-me" : "from-opp");
+
+    var meta = document.createElement("div");
+    meta.className = "chat-meta";
+    var nameEl = document.createElement("b");
+    nameEl.textContent = entry.from === "me" ? "You" : (entry.name || "Opponent");
+    var timeEl = document.createElement("span");
+    timeEl.textContent = formatChatTime(entry.ts);
+    meta.appendChild(nameEl);
+    meta.appendChild(timeEl);
+
+    var bubble = document.createElement("div");
+    bubble.className = "chat-bubble";
+    bubble.textContent = entry.text;
+
+    wrap.appendChild(meta);
+    wrap.appendChild(bubble);
+    return wrap;
+  }
+
+  function appendChatMessage(entry, isNew) {
+    var log = $("chatLog");
+    var nearBottom = !log || (log.scrollHeight - log.scrollTop - log.clientHeight < 48);
+
+    chatMessages.push(entry);
+    if (chatMessages.length > MAX_CHAT_MESSAGES) {
+      chatMessages.shift();
+      if (log) {
+        var firstMsg = log.querySelector(".chat-msg");
+        if (firstMsg) log.removeChild(firstMsg);
+      }
+    }
+
+    if (log) {
+      log.appendChild(buildChatNode(entry));
+      if (chatOpen && (nearBottom || entry.from === "me")) {
+        log.scrollTop = log.scrollHeight;
+      }
+    }
+
+    if (isNew && entry.from === "opp") {
+      playSfx("chat");
+      if (!chatOpen) {
+        chatUnread++;
+        showChatPeek(entry.name || "Opponent", entry.text);
+      }
+    }
+
+    updateChatUI();
+  }
+
+  function rebuildChatLog() {
+    var log = $("chatLog");
+    if (log) {
+      var nodes = log.querySelectorAll(".chat-msg");
+      for (var i = 0; i < nodes.length; i++) nodes[i].remove();
+      for (var j = 0; j < chatMessages.length; j++) {
+        log.appendChild(buildChatNode(chatMessages[j]));
+      }
+      log.scrollTop = log.scrollHeight;
+    }
+    updateChatUI();
+  }
+
+  function clearChatHistory() {
+    clearTimeout(botChatTimer);
+    hideChatPeek();
+    chatMessages = [];
+    chatOpen = false;
+    chatUnread = 0;
+    lastChatSentAt = 0;
+    lastChatRecvAt = 0;
+    var log = $("chatLog");
+    if (log) {
+      var nodes = log.querySelectorAll(".chat-msg");
+      for (var i = 0; i < nodes.length; i++) nodes[i].remove();
+    }
+    updateChatUI();
+  }
+
+  function setChatOpen(open) {
+    chatOpen = !!open;
+    if (chatOpen) {
+      if ($("rulesBox") && $("rulesBox").open) $("rulesBox").open = false;
+      chatUnread = 0;
+      hideChatPeek();
+    }
+    updateChatUI();
+    if (chatOpen) {
+      var log = $("chatLog");
+      if (log) log.scrollTop = log.scrollHeight;
+      var input = $("chatIn");
+      if (input && !input.disabled) {
+        try { input.focus(); } catch (e) {}
+      }
+    }
+  }
+
+  function botChatReply(text) {
+    var lower = text.toLowerCase();
+    var pool;
+    if (/\b(hi|hey|hello|yo|sup|wagwan|howfar)\b/.test(lower)) {
+      pool = ["Hey! Ready to hit the market?", "Yo! Shuffle up, let's play.", "Hello! Hope you're holding a Whot."];
+    } else if (/\b(gg|good game|well played|wp|nice)\b/.test(lower)) {
+      pool = ["GG! Run it back anytime.", "Respect! That was a sharp play.", "Clean table, good game!"];
+    } else if (/\b(pick|two|three|stack|market|2|5|14)\b/.test(lower)) {
+      pool = ["Go to market, my friend!", "No mercy at the Whot table.", "Keep those picks coming!"];
+    } else if (/\b(whot|star|circle|triangle|cross|square)\b/.test(lower)) {
+      pool = ["Careful what shape you call!", "I've got just the card for that.", "Classic Whot tactics."];
+    } else if (/\b(win|lose|luck|lucky|rigged|cheat)\b/.test(lower)) {
+      pool = ["All skill, zero luck!", "The market giveth and taketh.", "Check up is all that matters!"];
+    } else {
+      pool = [
+        "Eyes on the pile!",
+        "Watch out for my next card.",
+        "I'm one step ahead of the market.",
+        "Bold words for someone still holding cards!",
+        "Let the cards do the talking."
+      ];
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function sendChat(rawText) {
+    var text = sanitizeChatText(rawText);
+    if (!text) return;
+    var now = Date.now();
+    if (now - lastChatSentAt < CHAT_SEND_RATE_MS) return;
+
+    if (role !== "bot" && (connState !== "connected" || !conn || !conn.open)) {
+      toast("waiting for connection to send chat");
+      return;
+    }
+
+    lastChatSentAt = now;
+    if ($("chatIn")) $("chatIn").value = "";
+
+    appendChatMessage({ from: "me", name: myName, text: text, ts: now }, true);
+
+    if (role === "bot") {
+      clearTimeout(botChatTimer);
+      botChatTimer = setTimeout(function () {
+        if (role !== "bot" || $("table").hidden) return;
+        appendChatMessage({
+          from: "opp",
+          name: "Whot Bot",
+          text: botChatReply(text),
+          ts: Date.now()
+        }, true);
+      }, 700 + Math.floor(Math.random() * 500));
+      return;
+    }
+
+    try {
+      conn.send({ t: "chat", text: text });
+      if (role === "host") saveHostSnapshot();
+    } catch (e) {
+      toast("message may not have delivered");
+    }
+  }
+
   /* ================= UI helpers ================= */
   var toastTimer = null;
   var toastHideTimer = null;
@@ -727,6 +989,7 @@
       $("btnClaimWin").hidden = !(role === "host" && state && !state.over);
       $("btnRetryNow").hidden = role !== "guest";
     }
+    updateChatUI();
   }
 
   function updateSortBtn() {
@@ -1327,6 +1590,7 @@
     freshSides();
     state = E.newGame(myRules);
     armTurnTimer();
+    clearChatHistory();
     resetRenderCache();
     setConnState("connected");
     show("table");
@@ -1441,6 +1705,16 @@
     if (msg.t === "emote" && typeof msg.e === "string" && ALLOWED_EMOTES.indexOf(msg.e) >= 0) {
       showEmotePop(msg.e, names[1] || "Opponent", false);
       playSfx("card");
+      return;
+    }
+    if (msg.t === "chat" && typeof msg.text === "string") {
+      var now = Date.now();
+      if (now - lastChatRecvAt < 120) return;
+      var clean = sanitizeChatText(msg.text);
+      if (!clean) return;
+      lastChatRecvAt = now;
+      appendChatMessage({ from: "opp", name: names[1] || "Opponent", text: clean, ts: now }, true);
+      saveHostSnapshot();
     }
   }
 
@@ -1683,6 +1957,7 @@
     state = E.newGame(myRules);
     turnEndsAt = 0;
     pausedTurnLeftMs = 0;
+    clearChatHistory();
     resetRenderCache();
     saveHostSnapshot();
     $("roomCode").textContent = roomCode;
@@ -1707,6 +1982,20 @@
     rematchReady = [false, false];
     pausedTurnLeftMs = TURN_MS;
     turnEndsAt = 0;
+    clearChatHistory();
+    if (Array.isArray(snap.chat)) {
+      chatMessages = snap.chat.slice(-40).filter(function (m) {
+        return m && (m.from === "me" || m.from === "opp") && typeof m.text === "string";
+      }).map(function (m) {
+        return {
+          from: m.from,
+          name: String(m.name || "").slice(0, 16) || (m.from === "me" ? myName : names[1] || "Opponent"),
+          text: sanitizeChatText(m.text),
+          ts: typeof m.ts === "number" ? m.ts : Date.now()
+        };
+      }).filter(function (m) { return !!m.text; });
+      rebuildChatLog();
+    }
     resetRenderCache();
     if ($("resumeBar")) $("resumeBar").hidden = true;
     setLobbyBusy(false);
@@ -1868,6 +2157,7 @@
     reconnectAttempt = 0;
     myName = readName();
     rememberName(myName);
+    clearChatHistory();
     resetRenderCache();
     setLobbyBusy(true, "connecting to room " + code + "\u2026");
 
@@ -2158,6 +2448,16 @@
       playSfx("card");
       return;
     }
+    if (msg.t === "chat" && typeof msg.text === "string") {
+      var now = Date.now();
+      if (now - lastChatRecvAt < 120) return;
+      var clean = sanitizeChatText(msg.text);
+      if (!clean) return;
+      lastChatRecvAt = now;
+      var oppName = (view && view.names && view.names[0]) || "Opponent";
+      appendChatMessage({ from: "opp", name: oppName, text: clean, ts: now }, true);
+      return;
+    }
     if (msg.t === "s" && msg.v) {
       var wasHidden = $("table").hidden;
       var wasReconnecting = !wasHidden && connState !== "connected";
@@ -2218,6 +2518,7 @@
     clearTimeout(reconnectTimer);
     clearTimeout(botTimer);
     clearTimeout(botEmoteTimer);
+    clearChatHistory();
     clearHostSnapshot();
     destroyPeerOnly();
     stopTickLoop();
@@ -2440,6 +2741,34 @@
   $("marketBtn").addEventListener("click", function () { doMove({ draw: true }); });
   $("btnDraw").addEventListener("click", function () { doMove({ draw: true }); });
 
+  // table chat wiring
+  if ($("btnChat")) {
+    $("btnChat").addEventListener("click", function () {
+      setChatOpen(!chatOpen);
+    });
+  }
+  if ($("btnChatClose")) {
+    $("btnChatClose").addEventListener("click", function () {
+      setChatOpen(false);
+    });
+  }
+  if ($("chatPeek")) {
+    $("chatPeek").addEventListener("click", function () {
+      setChatOpen(true);
+    });
+  }
+  if ($("chatForm")) {
+    $("chatForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      if ($("chatIn")) sendChat($("chatIn").value);
+    });
+  }
+  if ($("rulesBox")) {
+    $("rulesBox").addEventListener("toggle", function () {
+      if ($("rulesBox").open && chatOpen) setChatOpen(false);
+    });
+  }
+
   // Dismiss Rules popover when clicking outside or pressing Escape
   document.addEventListener("click", function (e) {
     var rb = $("rulesBox");
@@ -2452,6 +2781,7 @@
         $("callOverlay").hidden = true;
       }
       if ($("rulesBox") && $("rulesBox").open) $("rulesBox").open = false;
+      if (chatOpen) setChatOpen(false);
     }
   });
 

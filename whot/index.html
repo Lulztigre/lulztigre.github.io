@@ -14,7 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;900&family=IBM+Plex+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
   <!-- Self-contained table styles -->
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div class="game-wrap">
@@ -183,6 +183,7 @@
 
       <div class="felt-callout" id="feltCallout" hidden aria-live="polite"></div>
       <div class="emote-pop" id="emotePop" hidden aria-live="polite"></div>
+      <button class="chat-peek" id="chatPeek" type="button" hidden aria-live="polite"></button>
       <div class="last-pill" id="lastNote">&nbsp;</div>
     </div>
 
@@ -199,6 +200,11 @@
         <span class="move-pill" id="moveCounter">move 0</span>
         <div class="bottom-actions">
           <button class="pill draw-pill" id="btnDraw" type="button" disabled>Go to market</button>
+          <button class="pill chat-pill" id="btnChat" type="button" aria-expanded="false" aria-controls="chatPanel" title="Table chat">
+            <span class="chat-ico" aria-hidden="true">💬</span>
+            <span class="chat-lbl">Chat</span>
+            <span class="chat-badge" id="chatBadge" hidden>0</span>
+          </button>
           <details class="rules-details" id="rulesBox">
             <summary class="pill">Rules</summary>
             <div class="rules-pop">
@@ -215,6 +221,23 @@
             </div>
           </details>
         </div>
+      </div>
+
+      <div class="chat-panel" id="chatPanel" hidden role="region" aria-label="Table chat">
+        <div class="chat-head">
+          <div class="chat-head-title">
+            <span>Table Chat</span>
+            <span class="chat-peer-status" id="chatStatus">Live</span>
+          </div>
+          <button class="chat-close" id="btnChatClose" type="button" aria-label="Close chat">&times;</button>
+        </div>
+        <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions">
+          <div class="chat-empty" id="chatEmpty">No messages yet &mdash; say hi!</div>
+        </div>
+        <form class="chat-form" id="chatForm" autocomplete="off">
+          <input class="chat-input" id="chatIn" type="text" maxlength="200" placeholder="Send a message&hellip;" aria-label="Chat message" spellcheck="true">
+          <button class="chat-send" id="btnChatSend" type="submit" aria-label="Send message">Send</button>
+        </form>
       </div>
     </div>
 
@@ -267,6 +290,6 @@
 
 <script src="engine.js?v=5"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js" defer></script>
-<script src="app.js?v=5" defer></script>
+<script src="app.js?v=6" defer></script>
 </body>
 </html>
